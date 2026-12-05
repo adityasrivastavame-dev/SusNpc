@@ -2194,3 +2194,72 @@ html, body {
   border: none;
   box-shadow: 0 4px 14px rgba(198, 40, 40, 0.34);
 }
+
+
+/* ==================== LIVE START RIDE HUD ==================== */
+.hud-ride-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.hud-ride-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(10, 132, 255, 0.12);
+}
+
+.live-ride-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0a84ff;
+  flex-shrink: 0;
+  animation: ridePulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ridePulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.45; }
+}
+
+.hud-ride-btn {
+  width: 100%;
+  min-height: 42px;
+  font-weight: 600;
+}
+
+.stop-timeline li.is-passed {
+  opacity: 0.45;
+}
+
+.stop-timeline li.is-current {
+  font-weight: 600;
+  color: #0a84ff;
+}
+
+
+/* ==================== LOCKED START RIDE STATE ==================== */
+.hud-ride-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  background: rgba(142, 142, 147, 0.28);
+  color: var(--text-secondary, #98989f);
+  box-shadow: none;
+}
+
+.hud-ride-status.is-locked {
+  background: rgba(142, 142, 147, 0.14);
+  color: var(--text-secondary, #a1a1a6);
+}
+
+.hud-ride-status.is-locked .live-ride-dot {
+  display: none;
+}

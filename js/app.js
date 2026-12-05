@@ -79,6 +79,272 @@ const state = {
 };
 
 const mapCtrl = new MapController("map");
+let shapesById = {};
+const osrmRouteCache = new Map();
+
+const shapesPromise = fetch("data/imperia-shapes.json")
+  .then((res) => (res.ok ? res.json() : {}))
+  .then((data) => {
+    shapesById = data || {};
+    const target = state.activeRoute || state.previewRoute;
+    if (target && target.shapeId && !target._roadSnapped) {
+      const sliced = sliceShapeForStops(target.shapeId, target.orderedStops, !!target.isFullLine);
+      if (sliced) {
+        target.shapeCoords = sliced;
+        target._roadSnapped = String(target.shapeId).startsWith("osrm_");
+        if (state.activeTab === "home" && state.previewRoute === target) previewRouteOnHomeMap(target);
+        else if (state.activeTab === "maps" && state.activeRoute === target) renderRouteOnFullMap(target, true);
+      }
+    }
+  })
+  .catch(() => {});
+
+function getFullShapeCoords(shapeId, orderedStops) {
+  const shape = shapeId ? shapesById[shapeId] : null;
+  if (Array.isArray(shape) && shape.length >= 2) return shape;
+  return (orderedStops || []).map((s) => [s.lat, s.lng]);
+}
+
+function findClosestShapeIndices(shape, lat, lng, maxDistM = 280) {
+  const hits = [];
+  let bestIdx = 0;
+  let bestD = Infinity;
+  let inZone = false;
+  let zoneBestIdx = -1;
+  let zoneBestD = Infinity;
+
+  for (let i = 0; i < shape.length; i++) {
+    const d = getDistanceMeters(lat, lng, shape[i][0], shape[i][1]);
+    if (d < bestD) {
+      bestD = d;
+      bestIdx = i;
+    }
+    if (d <= maxDistM) {
+      if (!inZone) {
+        inZone = true;
+        zoneBestIdx = i;
+        zoneBestD = d;
+      } else if (d < zoneBestD) {
+        zoneBestIdx = i;
+        zoneBestD = d;
+      }
+    } else if (inZone) {
+      hits.push({ idx: zoneBestIdx, dist: zoneBestD });
+      inZone = false;
+    }
+  }
+  if (inZone) hits.push({ idx: zoneBestIdx, dist: zoneBestD });
+  if (hits.length === 0) hits.push({ idx: bestIdx, dist: bestD });
+  return hits;
+}
+
+function sliceShapeForStops(shapeId, orderedStops, fullLine = false) {
+  const shape = shapeId ? shapesById[shapeId] : null;
+  if (!Array.isArray(shape) || shape.length < 2) return null;
+  if (fullLine || !orderedStops || orderedStops.length < 2) return shape;
+
+  const board = orderedStops[0];
+  const drop = orderedStops[orderedStops.length - 1];
+  const mid = orderedStops[Math.floor(orderedStops.length / 2)];
+
+  const startHits = findClosestShapeIndices(shape, board.lat, board.lng, 320);
+  const endHits = findClosestShapeIndices(shape, drop.lat, drop.lng, 320);
+
+  let bestPair = null;
+  let bestCost = Infinity;
+
+  for (const s of startHits) {
+    for (const e of endHits) {
+      if (e.idx <= s.idx) continue;
+      let midPenalty = 0;
+      if (orderedStops.length >= 3) {
+        let minMid = Infinity;
+        const step = Math.max(1, Math.floor((e.idx - s.idx) / 28));
+        for (let k = s.idx; k <= e.idx; k += step) {
+          const dm = getDistanceMeters(mid.lat, mid.lng, shape[k][0], shape[k][1]);
+          if (dm < minMid) minMid = dm;
+        }
+        midPenalty = minMid * 1.4;
+      }
+      const cost = s.dist + e.dist + midPenalty;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestPair = [s.idx, e.idx];
+      }
+    }
+  }
+
+  if (!bestPair) return null;
+  const sliced = shape.slice(bestPair[0], bestPair[1] + 1);
+  return sliced.length >= 2 ? sliced : null;
+}
+
+function isRoadDetailed(coords, orderedStops) {
+  if (!Array.isArray(coords) || coords.length < 2) return false;
+  if (!orderedStops || orderedStops.length < 2) return coords.length >= 4;
+  return coords.length >= Math.max(orderedStops.length + 3, Math.round(orderedStops.length * 1.6));
+}
+
+async function snapStopsToRoadsOSRM(orderedStops) {
+  if (!orderedStops || orderedStops.length < 2) return null;
+  const key = orderedStops.map((s) => s.id || `${s.lat.toFixed(4)},${s.lng.toFixed(4)}`).join("|");
+  if (osrmRouteCache.has(key)) return osrmRouteCache.get(key);
+
+  const dedup = [];
+  for (const s of orderedStops) {
+    if (!dedup.length || getDistanceMeters(dedup[dedup.length - 1].lat, dedup[dedup.length - 1].lng, s.lat, s.lng) > 5) {
+      dedup.push(s);
+    }
+  }
+  if (dedup.length < 2) return null;
+
+  const stitched = [];
+  const chunkSize = 25;
+  for (let i = 0; i < dedup.length - 1; ) {
+    const end = Math.min(dedup.length, i + chunkSize);
+    const chunk = dedup.slice(i, end);
+    const coordStr = chunk.map((s) => `${s.lng.toFixed(6)},${s.lat.toFixed(6)}`).join(";");
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&continue_straight=true`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const geom = data?.routes?.[0]?.geometry?.coordinates;
+      if (!Array.isArray(geom) || geom.length < 2) return null;
+      const pts = geom.map(([lng, lat]) => [lat, lng]);
+      if (stitched.length) stitched.push(...pts.slice(1));
+      else stitched.push(...pts);
+    } catch {
+      return null;
+    }
+    if (end >= dedup.length) break;
+    i = end - 1;
+  }
+
+  if (stitched.length >= 2) {
+    osrmRouteCache.set(key, stitched);
+    return stitched;
+  }
+  return null;
+}
+
+function ensureRoadSnappedRoute(route, surface) {
+  if (!route || !route.orderedStops || route.orderedStops.length < 2) return;
+  const isPrebakedOsrm = String(route.shapeId || "").startsWith("osrm_") && Array.isArray(route.shapeCoords) && route.shapeCoords.length >= 2;
+  if (route._roadSnapped || isPrebakedOsrm || isRoadDetailed(route.shapeCoords, route.orderedStops)) {
+    route._roadSnapped = true;
+    return;
+  }
+  if (route._snappingInFlight) return;
+  route._snappingInFlight = true;
+
+  snapStopsToRoadsOSRM(route.orderedStops).then((pts) => {
+    route._snappingInFlight = false;
+    if (!pts || pts.length < 2) return;
+    route.shapeCoords = pts;
+    route._roadSnapped = true;
+    const dangerIds = getDangerStopIdsForRoute(route);
+    if (surface === "home" && state.activeTab === "home" && state.previewRoute === route) {
+      mapCtrl.renderRoute(route.orderedStops, dangerIds, {
+        animate: false,
+        walkFrom: route.walkOrigin || null,
+        shapeCoords: pts
+      });
+      mapCtrl.renderPings(getActivePings());
+    } else if (surface === "maps" && state.activeTab === "maps" && state.activeRoute === route) {
+      mapCtrl.renderRoute(route.orderedStops, dangerIds, {
+        animate: false,
+        walkFrom: route.walkOrigin || null,
+        shapeCoords: pts
+      });
+      mapCtrl.renderPings(getActivePings());
+    }
+  });
+}
+
+// ==================== FUZZY & ALIAS SEARCH HELPERS ====================
+const IMPERIA_CENTER = { lat: 43.886, lng: 8.033 };
+const SEARCH_ALIASES = {
+  uni: ["universita", "nizza"],
+  university: ["universita", "nizza"],
+  unige: ["universita", "nizza"],
+  campus: ["universita", "nizza"],
+  college: ["universita", "nizza"],
+  commune: ["comune", "municipio", "matteotti"],
+  comune: ["comune", "municipio", "matteotti"],
+  municipality: ["comune", "municipio", "matteotti"],
+  "town hall": ["comune", "municipio", "matteotti"],
+  "city hall": ["comune", "municipio", "matteotti"],
+  station: ["stazione", "fs"],
+  train: ["stazione", "fs"],
+  railway: ["stazione", "fs"],
+  hospital: ["ospedale"],
+  dante: ["dante", "nannollo"],
+  oneglia: ["oneglia", "dante", "nannollo"],
+  beach: ["mare", "spiaggia", "marina", "prino"]
+};
+
+function normSearchText(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9/\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function squashDoubleLetters(str) {
+  return str.replace(/([a-z])\1+/g, "$1");
+}
+
+function boundedEditDistance(a, b, maxEdits = 2) {
+  if (Math.abs(a.length - b.length) > maxEdits) return maxEdits + 1;
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr.push(val);
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxEdits) return maxEdits + 1;
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+function scoreFuzzyToken(token, hayNorm, haySquashed, wordsNorm, wordsSquashed) {
+  const tSq = squashDoubleLetters(token);
+  if (hayNorm.includes(token)) {
+    const isWordStart = wordsNorm.some((w) => w.startsWith(token));
+    return isWordStart ? 82 : 68;
+  }
+  if (tSq.length >= 3 && haySquashed.includes(tSq)) {
+    const isWordStart = wordsSquashed.some((w) => w.startsWith(tSq));
+    return isWordStart ? 74 : 62;
+  }
+  if (token.length >= 4) {
+    const maxErr = token.length >= 7 ? 2 : 1;
+    let bestErr = maxErr + 1;
+    for (let i = 0; i < wordsNorm.length; i++) {
+      const w = wordsNorm[i];
+      const wSq = wordsSquashed[i];
+      const d1 = boundedEditDistance(token, w, maxErr);
+      const d2 = boundedEditDistance(tSq, wSq, maxErr);
+      // Also allow fuzzy match against prefix of longer stop words (e.g. "universit" vs "universita")
+      const pref = w.length > token.length ? w.slice(0, token.length) : w;
+      const d3 = pref.length >= 4 ? boundedEditDistance(token, pref, 1) : maxErr + 1;
+      const best = Math.min(d1, d2, d3);
+      if (best < bestErr) bestErr = best;
+    }
+    if (bestErr <= maxErr) return 54 - bestErr * 12;
+  }
+  return 0;
+}
 let freezeTimer = null;
 
 function escapeHtml(str) {
@@ -335,110 +601,142 @@ function getDangerStopIdsForRoute(route) {
 function findMatchingRoutes(fromPoint, toPoint) {
   if (!fromPoint || !toPoint) return [];
 
-  const origRadius = fromPoint.isPlaceCentroid ? PLACE_CENTROID_RADIUS_M : BOARDING_WALK_MAX_M;
-  const destRadius = toPoint.isPlaceCentroid ? PLACE_CENTROID_RADIUS_M : DEST_WALK_MAX_M;
-  const fromNameNorm = (fromPoint.name || "").trim().toLowerCase();
-  const toNameNorm = (toPoint.name || "").trim().toLowerCase();
+  const fromNameNorm = normSearchText(fromPoint.name || "");
+  const toNameNorm = normSearchText(toPoint.name || "");
+  const fromStopIdSet = new Set(Array.isArray(fromPoint.stopIds) ? fromPoint.stopIds : (fromPoint.id ? [fromPoint.id] : []));
+  const toStopIdSet = new Set(Array.isArray(toPoint.stopIds) ? toPoint.stopIds : (toPoint.id ? [toPoint.id] : []));
+
+  const fromIsExactStop = !fromPoint.isLocation && !fromPoint.isPlace && !fromPoint.isPlaceCentroid && fromStopIdSet.size > 0;
+  const toIsExactStop = !toPoint.isLocation && !toPoint.isPlace && !toPoint.isPlaceCentroid && toStopIdSet.size > 0;
   const directDist = getDistanceMeters(fromPoint.lat, fromPoint.lng, toPoint.lat, toPoint.lng);
 
-  const matches = [];
+  const runSearchPass = (origRadius, destRadius, allowNearDropForExact) => {
+    const matches = [];
 
-  state.routes.forEach((route) => {
-    (route.directions || []).forEach((dir) => {
-      const ids = dir.stopIds || [];
-      if (ids.length < 2) return;
+    state.routes.forEach((route) => {
+      (route.directions || []).forEach((dir) => {
+        const ids = dir.stopIds || [];
+        if (ids.length < 2) return;
 
-      const boardCandidates = [];
-      const dropCandidates = [];
+        const boardCandidates = [];
+        const dropCandidates = [];
 
-      for (let idx = 0; idx < ids.length; idx++) {
-        const s = state.stopsById.get(ids[idx]);
-        if (!s) continue;
-        const sName = s.name.trim().toLowerCase();
+        for (let idx = 0; idx < ids.length; idx++) {
+          const s = state.stopsById.get(ids[idx]);
+          if (!s) continue;
+          const sNameNorm = normSearchText(s.name);
 
-        const dOrig = getDistanceMeters(fromPoint.lat, fromPoint.lng, s.lat, s.lng);
-        const effOrig = !fromPoint.isLocation && fromNameNorm && sName === fromNameNorm ? 0 : dOrig;
-        if (effOrig <= origRadius) {
-          boardCandidates.push({ idx, dist: effOrig, realDist: dOrig });
-        }
+          const dOrig = getDistanceMeters(fromPoint.lat, fromPoint.lng, s.lat, s.lng);
+          const isExactOrig = fromIsExactStop && (fromStopIdSet.has(s.id) || (fromNameNorm && sNameNorm === fromNameNorm));
+          const effOrig = isExactOrig ? 0 : dOrig;
+          if (effOrig <= origRadius) {
+            boardCandidates.push({ idx, dist: effOrig, realDist: dOrig });
+          }
 
-        const dDest = getDistanceMeters(toPoint.lat, toPoint.lng, s.lat, s.lng);
-        const effDest = !toPoint.isLocation && toNameNorm && sName === toNameNorm ? 0 : dDest;
-        if (effDest <= destRadius) {
-          dropCandidates.push({ idx, dist: effDest, realDist: dDest });
-        }
-      }
-
-      if (boardCandidates.length === 0 || dropCandidates.length === 0) return;
-
-      let bestPair = null;
-      let bestPairScore = Infinity;
-
-      for (const b of boardCandidates) {
-        for (const d of dropCandidates) {
-          if (b.idx >= d.idx) continue;
-          const pairScore = b.dist + d.dist + (d.idx - b.idx) * 18;
-          if (pairScore < bestPairScore) {
-            bestPairScore = pairScore;
-            bestPair = { b, d };
+          const dDest = getDistanceMeters(toPoint.lat, toPoint.lng, s.lat, s.lng);
+          const isExactDest = toIsExactStop && (toStopIdSet.has(s.id) || (toNameNorm && sNameNorm === toNameNorm));
+          if (isExactDest) {
+            dropCandidates.push({ idx, dist: 0, realDist: dDest });
+          } else if (allowNearDropForExact || !toIsExactStop) {
+            if (dDest <= destRadius) {
+              dropCandidates.push({ idx, dist: dDest, realDist: dDest });
+            }
           }
         }
-      }
 
-      if (!bestPair) return;
+        if (boardCandidates.length === 0 || dropCandidates.length === 0) return;
 
-      const slice = ids.slice(bestPair.b.idx, bestPair.d.idx + 1);
-      const orderedStops = slice.map((id) => state.stopsById.get(id)).filter(Boolean);
-      if (orderedStops.length < 2) return;
+        let bestPair = null;
+        let bestPairScore = Infinity;
 
-      const boardStop = orderedStops[0];
-      const dropStop = orderedStops[orderedStops.length - 1];
-      const walkToBoardM = Math.round(bestPair.b.realDist);
-      const walkFromDropM = Math.round(bestPair.d.realDist);
+        for (const b of boardCandidates) {
+          for (const d of dropCandidates) {
+            if (b.idx >= d.idx) continue;
+            const pairScore = b.dist + d.dist * 1.35 + (d.idx - b.idx) * 14;
+            if (pairScore < bestPairScore) {
+              bestPairScore = pairScore;
+              bestPair = { b, d };
+            }
+          }
+        }
 
-      if (directDist < 650 && walkToBoardM + walkFromDropM > directDist + 100) return;
+        if (!bestPair) return;
 
-      const departures = getUpcomingDepartures(boardStop.id, route.shortName, 3);
-      const candidate = {
-        shortName: route.shortName,
-        displayName: route.displayName || dir.headsign || `Toward ${dropStop.name}`,
-        headsign: dir.endName ? `Toward ${dir.endName}` : (dir.headsign || route.displayName),
-        orderedStops,
-        boardStop,
-        dropStop,
-        walkToBoardM,
-        walkFromDropM,
-        walkOrigin: walkToBoardM > 140 && !fromPoint.isPlaceCentroid ? { lat: fromPoint.lat, lng: fromPoint.lng } : null,
-        departures
-      };
-      candidate.dangerStopIds = getDangerStopIdsForRoute(candidate);
-      candidate.alertsCount = candidate.dangerStopIds.size;
-      matches.push(candidate);
+        const slice = ids.slice(bestPair.b.idx, bestPair.d.idx + 1);
+        const orderedStops = slice.map((id) => state.stopsById.get(id)).filter(Boolean);
+        if (orderedStops.length < 2) return;
+
+        const boardStop = orderedStops[0];
+        const dropStop = orderedStops[orderedStops.length - 1];
+        const walkToBoardM = Math.round(bestPair.b.realDist);
+        const walkFromDropM = Math.round(bestPair.d.realDist);
+
+        // Reject bus rides where total walking exceeds or barely beats walking directly
+        if (directDist < 650 && walkToBoardM + walkFromDropM > directDist + 80) return;
+        if (directDist >= 650 && walkToBoardM + walkFromDropM > directDist * 0.75) return;
+
+        const departures = getUpcomingDepartures(boardStop.id, route.shortName, 3);
+        const shapeId = dir.shapeId || null;
+        const candidate = {
+          shortName: route.shortName,
+          displayName: route.displayName || dir.headsign || `Toward ${dropStop.name}`,
+          headsign: dir.endName ? `Toward ${dir.endName}` : (dir.headsign || route.displayName),
+          orderedStops,
+          shapeId,
+          shapeCoords: sliceShapeForStops(shapeId, orderedStops, false),
+          boardStop,
+          dropStop,
+          walkToBoardM,
+          walkFromDropM,
+          walkOrigin: walkToBoardM > 140 && !fromPoint.isPlaceCentroid ? { lat: fromPoint.lat, lng: fromPoint.lng } : null,
+          departures
+        };
+        candidate.dangerStopIds = getDangerStopIdsForRoute(candidate);
+        candidate.alertsCount = candidate.dangerStopIds.size;
+        matches.push(candidate);
+      });
     });
-  });
 
-  const deduped = new Map();
-  matches.forEach((m) => {
-    const prev = deduped.get(m.shortName);
-    if (!prev) {
-      deduped.set(m.shortName, m);
-      return;
-    }
-    const mWalk = m.walkToBoardM + m.walkFromDropM;
-    const pWalk = prev.walkToBoardM + prev.walkFromDropM;
-    const mDiff = m.departures[0]?.diffMins ?? Infinity;
-    const pDiff = prev.departures[0]?.diffMins ?? Infinity;
-    if (mWalk + 150 < pWalk || (Math.abs(mWalk - pWalk) <= 150 && mDiff < pDiff)) {
-      deduped.set(m.shortName, m);
-    }
-  });
+    const deduped = new Map();
+    matches.forEach((m) => {
+      const prev = deduped.get(m.shortName);
+      if (!prev) {
+        deduped.set(m.shortName, m);
+        return;
+      }
+      const mWalk = m.walkToBoardM + m.walkFromDropM;
+      const pWalk = prev.walkToBoardM + prev.walkFromDropM;
+      const mDiff = m.departures[0]?.diffMins ?? Infinity;
+      const pDiff = prev.departures[0]?.diffMins ?? Infinity;
+      if (mWalk + 120 < pWalk || (Math.abs(mWalk - pWalk) <= 120 && mDiff < pDiff)) {
+        deduped.set(m.shortName, m);
+      }
+    });
 
-  return Array.from(deduped.values()).sort((a, b) => {
-    const aDiff = a.departures[0]?.diffMins ?? Infinity;
-    const bDiff = b.departures[0]?.diffMins ?? Infinity;
-    if (aDiff !== bDiff) return aDiff - bDiff;
-    return (a.walkToBoardM + a.walkFromDropM) - (b.walkToBoardM + b.walkFromDropM);
-  });
+    return Array.from(deduped.values()).sort((a, b) => {
+      const aWalk = a.walkToBoardM + a.walkFromDropM;
+      const bWalk = b.walkToBoardM + b.walkFromDropM;
+      const aDiff = a.departures[0]?.diffMins ?? Infinity;
+      const bDiff = b.departures[0]?.diffMins ?? Infinity;
+      if (Math.abs(aWalk - bWalk) > 250) return aWalk - bWalk;
+      if (aDiff !== bDiff) return aDiff - bDiff;
+      return aWalk - bWalk;
+    });
+  };
+
+  // Tier 1: Strict accurate corridor matching (eliminates off-route valley buses)
+  const strictOrig = fromPoint.isPlaceCentroid ? 900 : (fromIsExactStop ? 240 : 340);
+  const strictDest = toPoint.isPlaceCentroid ? 900 : (toIsExactStop ? 140 : 300);
+  let results = runSearchPass(strictOrig, strictDest, true);
+
+  // Tier 2: Walk-assisted fallback ONLY if zero direct corridor buses were found
+  if (results.length === 0) {
+    const looseOrig = fromPoint.isPlaceCentroid ? 1400 : 650;
+    const looseDest = toPoint.isPlaceCentroid ? 1400 : 550;
+    results = runSearchPass(looseOrig, looseDest, true);
+  }
+
+  return results;
 }
 
 function findNearbyBusesWithNearestBoarding(origin) {
@@ -632,44 +930,124 @@ document.getElementById("close-auth-btn").addEventListener("click", () => {
 
 // ==================== HYBRID SEARCH ====================
 function searchLocalStops(query) {
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    if (state.userCoords) {
-      return [...state.uniqueStops]
-        .sort(
-          (a, b) =>
-            getDistanceMeters(state.userCoords.lat, state.userCoords.lng, a.lat, a.lng) -
-            getDistanceMeters(state.userCoords.lat, state.userCoords.lng, b.lat, b.lng)
-        )
-        .slice(0, 6);
-    }
-    return state.uniqueStops.slice(0, 6);
+  const qNorm = normSearchText(query);
+  const ref = state.userCoords || IMPERIA_CENTER;
+
+  if (!qNorm) {
+    return [...state.uniqueStops]
+      .sort(
+        (a, b) =>
+          getDistanceMeters(ref.lat, ref.lng, a.lat, a.lng) -
+          getDistanceMeters(ref.lat, ref.lng, b.lat, b.lng)
+      )
+      .slice(0, 7);
   }
 
-  const tokens = q.split(/\s+/).filter(Boolean);
-  return state.uniqueStops
-    .filter((s) => {
-      const hay = s.name.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    })
-    .sort((a, b) => {
-      const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-      return aStarts - bStarts || a.name.localeCompare(b.name);
-    })
-    .slice(0, 6);
+  const tokens = qNorm.split(" ").filter(Boolean);
+  const aliasExpansions = new Set();
+  if (SEARCH_ALIASES[qNorm]) {
+    SEARCH_ALIASES[qNorm].forEach((a) => aliasExpansions.add(a));
+  }
+  tokens.forEach((t) => {
+    const tSq = squashDoubleLetters(t);
+    if (SEARCH_ALIASES[t]) SEARCH_ALIASES[t].forEach((a) => aliasExpansions.add(a));
+    if (SEARCH_ALIASES[tSq]) SEARCH_ALIASES[tSq].forEach((a) => aliasExpansions.add(a));
+  });
+  const aliasList = Array.from(aliasExpansions);
+
+  const scored = [];
+  for (const s of state.uniqueStops) {
+    const hayNorm = normSearchText(s.name);
+    const haySquashed = squashDoubleLetters(hayNorm);
+    const wordsNorm = hayNorm.split(" ").filter(Boolean);
+    const wordsSquashed = wordsNorm.map(squashDoubleLetters);
+    const linesStr = (s.lines || []).map((l) => l.toLowerCase()).join(" ");
+
+    let totalScore = 0;
+    let matchedCount = 0;
+
+    for (const token of tokens) {
+      let tScore = scoreFuzzyToken(token, hayNorm, haySquashed, wordsNorm, wordsSquashed);
+      // Also allow matching by bus line serving this stop (e.g. "12 dante")
+      if (tScore === 0 && (s.lines || []).some((l) => l.toLowerCase() === token)) {
+        tScore = 58;
+      }
+      if (tScore === 0) {
+        const tAliases = SEARCH_ALIASES[token] || SEARCH_ALIASES[squashDoubleLetters(token)] || [];
+        for (const al of tAliases) {
+          const alScore = scoreFuzzyToken(al, hayNorm, haySquashed, wordsNorm, wordsSquashed);
+          if (alScore > tScore) tScore = Math.round(alScore * 0.85);
+        }
+      }
+      if (tScore > 0) {
+        matchedCount += 1;
+        totalScore += tScore;
+      }
+    }
+
+    // Whole-query alias boost (e.g. "town hall", "commune", "uni")
+    if (matchedCount < tokens.length && aliasList.length > 0) {
+      let bestAlias = 0;
+      for (const al of aliasList) {
+        const sc = scoreFuzzyToken(al, hayNorm, haySquashed, wordsNorm, wordsSquashed);
+        if (sc > bestAlias) bestAlias = sc;
+      }
+      if (bestAlias > 0) {
+        matchedCount = tokens.length;
+        totalScore = Math.max(totalScore, bestAlias * 0.9);
+      }
+    }
+
+    if (matchedCount !== tokens.length) continue;
+
+    if (hayNorm.startsWith(qNorm)) totalScore += 28;
+    else if (haySquashed.startsWith(squashDoubleLetters(qNorm))) totalScore += 22;
+    if (linesStr && tokens.some((t) => linesStr.includes(t))) totalScore += 6;
+
+    // Proximity boost so Imperia / nearby stops always outrank distant Ventimiglia/Sanremo stops
+    const distKm = getDistanceMeters(ref.lat, ref.lng, s.lat, s.lng) / 1000;
+    const proxBonus = Math.max(0, 26 - distKm * 1.4);
+    scored.push({ stop: s, score: totalScore + proxBonus, distKm });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.distKm - b.distKm)
+    .slice(0, 7)
+    .map((item) => item.stop);
 }
 
 function searchMatchingBusLines(query) {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const tokens = q.split(/\s+/).filter(Boolean);
-  return state.routes
-    .filter((r) => {
-      const hay = `${r.shortName} ${r.displayName || ""} ${(r.directions || []).map((d) => d.headsign || "").join(" ")}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    })
-    .slice(0, 4);
+  const qNorm = normSearchText(query);
+  if (!qNorm) return [];
+  const tokens = qNorm.split(" ").filter(Boolean);
+  const scored = [];
+
+  for (const r of state.routes) {
+    const raw = `${r.shortName} ${r.displayName || ""} ${(r.directions || []).map((d) => d.headsign || "").join(" ")}`;
+    const hayNorm = normSearchText(raw);
+    const haySquashed = squashDoubleLetters(hayNorm);
+    const wordsNorm = hayNorm.split(" ").filter(Boolean);
+    const wordsSquashed = wordsNorm.map(squashDoubleLetters);
+
+    let total = 0;
+    let ok = true;
+    for (const token of tokens) {
+      const sc = scoreFuzzyToken(token, hayNorm, haySquashed, wordsNorm, wordsSquashed);
+      if (sc <= 0) {
+        ok = false;
+        break;
+      }
+      total += sc;
+    }
+    if (!ok) continue;
+    if (normSearchText(r.shortName) === qNorm) total += 50;
+    scored.push({ route: r, score: total });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map((item) => item.route);
 }
 
 async function searchPhotonPlaces(query, signal) {
@@ -910,10 +1288,15 @@ function previewRouteOnHomeMap(route) {
     return;
   }
   const dangerIds = getDangerStopIdsForRoute(route);
+  if (!route.shapeCoords) {
+    route.shapeCoords = sliceShapeForStops(route.shapeId, route.orderedStops, !!route.isFullLine);
+  }
   mapCtrl.renderRoute(route.orderedStops, dangerIds, {
     animate: true,
-    walkFrom: route.walkOrigin || null
+    walkFrom: route.walkOrigin || null,
+    shapeCoords: route.shapeCoords
   });
+  ensureRoadSnappedRoute(route, "home");
   mapCtrl.renderPings(getActivePings());
   homeMapLabel.textContent = `${route.shortName} · Open`;
 }
@@ -943,6 +1326,9 @@ function inspectBusLineOnHome(routeObj) {
     shortName: routeObj.shortName,
     displayName: routeObj.displayName,
     orderedStops,
+    shapeId: dir.shapeId || null,
+    shapeCoords: getFullShapeCoords(dir.shapeId, orderedStops),
+    isFullLine: true,
     boardStop,
     walkToBoardM: walkM,
     walkOrigin: ref && walkM > 140 && walkM < 2000 ? { lat: ref.lat, lng: ref.lng } : null,
@@ -1146,12 +1532,20 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
   const dangerStopIds = getDangerStopIdsForRoute(route);
   const firstDangerIndex = stops.findIndex((s) => dangerStopIds.has(s.id));
 
+  if (state.liveRide?.active && state.liveRide.routeShort !== route.shortName) {
+    stopLiveRide(false);
+  }
+  if (!route.shapeCoords) {
+    route.shapeCoords = sliceShapeForStops(route.shapeId, stops, !!route.isFullLine);
+  }
   if (redrawRoute) {
     mapCtrl.renderRoute(stops, dangerStopIds, {
       animate: true,
-      walkFrom: route.walkOrigin || null
+      walkFrom: route.walkOrigin || null,
+      shapeCoords: route.shapeCoords
     });
   }
+  ensureRoadSnappedRoute(route, "maps");
   mapCtrl.renderPings(getActivePings());
 
   const eta = formatEtaLabel(route.departures?.[0]);
@@ -1191,9 +1585,12 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
     .join("");
 
   hud.classList.remove("hidden");
+  syncLiveRideUI();
+  refreshRideProximityCheck();
 }
 
 document.getElementById("hud-clear-btn").addEventListener("click", () => {
+  stopLiveRide(false);
   state.activeRoute = null;
   state.previewRoute = null;
   mapCtrl.clearRoute();
@@ -1585,8 +1982,15 @@ function updateFreezeUI() {
 
 wireHybridAutocomplete(foundSearchInput, document.getElementById("found-stop-suggestions"), null, null, (stop) => {
   if (stop) {
-    const target = stop.isLocation ? findNearestStop(stop.lat, stop.lng)?.stop : stop;
-    if (target) setFoundStop(target, "Selected manually");
+    const needsSnap = stop.isLocation || stop.isPlace || !Array.isArray(stop.stopIds) || stop.stopIds.length === 0;
+    if (needsSnap) {
+      const nearest = findNearestStop(stop.lat, stop.lng);
+      if (nearest?.stop) {
+        setFoundStop(nearest.stop, `Nearest stop to ${stop.name} (${nearest.distance}m)`);
+      }
+    } else {
+      setFoundStop(stop, `Selected stop · ${(stop.lines || []).slice(0, 5).join(", ")}`);
+    }
   }
 }, false);
 
@@ -2091,3 +2495,310 @@ if (window.visualViewport) {
     }
   });
 }
+
+// ==================== LIVE "START RIDE" JOURNEY TRACKER ====================
+const RIDE_BOARD_MAX_M = 200;
+const RIDE_ROUTE_MAX_M = 150;
+const RIDE_STOP_HERE_M = 140;
+
+state.liveRide = {
+  active: false,
+  watchId: null,
+  routeShort: null,
+  followGps: true,
+  currentStopIdx: 0,
+  warnedDangerIds: new Set(),
+  arrivedNotified: false,
+  hasLiveFix: false
+};
+
+const hudRideBtn = document.getElementById("hud-ride-btn");
+const hudRideStatusEl = document.getElementById("hud-ride-status");
+const hudRideStatusText = document.getElementById("hud-ride-status-text");
+
+function formatMetersShort(m) {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
+
+function evaluateRideEligibility(route, coords) {
+  if (!route || !route.orderedStops?.length) {
+    return { eligible: false, reason: "no-route" };
+  }
+  if (!coords || typeof coords.lat !== "number") {
+    return { eligible: false, reason: "no-gps", boardName: route.orderedStops[0].name };
+  }
+
+  const board = route.orderedStops[0];
+  const distToBoard = getDistanceMeters(coords.lat, coords.lng, board.lat, board.lng);
+
+  let minDistToRoute = distToBoard;
+  for (const s of route.orderedStops) {
+    const d = getDistanceMeters(coords.lat, coords.lng, s.lat, s.lng);
+    if (d < minDistToRoute) minDistToRoute = d;
+  }
+  if (Array.isArray(route.shapeCoords)) {
+    const step = Math.max(1, Math.floor(route.shapeCoords.length / 80));
+    for (let i = 0; i < route.shapeCoords.length; i += step) {
+      const d = getDistanceMeters(coords.lat, coords.lng, route.shapeCoords[i][0], route.shapeCoords[i][1]);
+      if (d < minDistToRoute) minDistToRoute = d;
+    }
+  }
+
+  const eligible = distToBoard <= RIDE_BOARD_MAX_M || minDistToRoute <= RIDE_ROUTE_MAX_M;
+  return {
+    eligible,
+    reason: eligible ? "ok" : "too-far",
+    distToBoard: Math.round(distToBoard),
+    minDistToRoute: Math.round(minDistToRoute),
+    boardName: board.name
+  };
+}
+
+function syncLiveRideUI() {
+  if (!hudRideBtn || !hudRideStatusEl) return;
+  const active = !!state.liveRide.active;
+
+  if (active) {
+    hudRideBtn.disabled = false;
+    hudRideBtn.textContent = "End ride";
+    hudRideBtn.classList.remove("btn-primary");
+    hudRideBtn.classList.add("btn-danger");
+    hudRideStatusEl.classList.remove("hidden", "is-locked");
+    return;
+  }
+
+  hudRideBtn.classList.remove("btn-danger");
+  hudRideBtn.classList.add("btn-primary");
+
+  const check = evaluateRideEligibility(state.activeRoute, state.userCoords);
+  if (check.reason === "no-gps") {
+    hudRideBtn.disabled = false;
+    hudRideBtn.textContent = "Check location to start ride";
+    hudRideStatusEl.classList.remove("hidden");
+    hudRideStatusEl.classList.add("is-locked");
+    hudRideStatusText.textContent = `Must be within ${RIDE_BOARD_MAX_M} m of ${check.boardName} to start`;
+  } else if (!check.eligible) {
+    hudRideBtn.disabled = true;
+    hudRideBtn.textContent = `Too far to start (${formatMetersShort(check.distToBoard)} away)`;
+    hudRideStatusEl.classList.remove("hidden");
+    hudRideStatusEl.classList.add("is-locked");
+    hudRideStatusText.textContent = `Move within ${RIDE_BOARD_MAX_M} m of ${check.boardName} to start live ride`;
+  } else {
+    hudRideBtn.disabled = false;
+    hudRideBtn.textContent = "Start ride";
+    hudRideStatusEl.classList.add("hidden");
+    hudRideStatusEl.classList.remove("is-locked");
+  }
+}
+
+function refreshRideProximityCheck() {
+  if (!navigator.geolocation || state.liveRide.active || !state.activeRoute) return;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      state.userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, false);
+      syncLiveRideUI();
+    },
+    () => {},
+    { enableHighAccuracy: false, maximumAge: 15000, timeout: 8000 }
+  );
+}
+
+function updateLiveRideFromCoords(lat, lng) {
+  const route = state.activeRoute;
+  if (!state.liveRide.active || !route || !route.orderedStops?.length) return;
+
+  const stops = route.orderedStops;
+  state.userCoords = { lat, lng };
+  state.liveRide.hasLiveFix = true;
+  mapCtrl.setUserLocation(lat, lng, state.liveRide.followGps);
+
+  // Find nearest stop along this route, preferring forward progression
+  let bestIdx = state.liveRide.currentStopIdx;
+  let bestScore = Infinity;
+  let realNearestDist = Infinity;
+  for (let i = 0; i < stops.length; i++) {
+    const d = getDistanceMeters(lat, lng, stops[i].lat, stops[i].lng);
+    if (d < realNearestDist) realNearestDist = d;
+    const backwardBias = i < state.liveRide.currentStopIdx ? 95 : 0;
+    if (d + backwardBias < bestScore) {
+      bestScore = d + backwardBias;
+      bestIdx = i;
+    }
+  }
+
+  state.liveRide.currentStopIdx = bestIdx;
+  const currStop = stops[bestIdx];
+  const nextStop = stops[bestIdx + 1] || null;
+  const destStop = stops[stops.length - 1];
+  const distToCurr = Math.round(getDistanceMeters(lat, lng, currStop.lat, currStop.lng));
+  const distToDest = Math.round(getDistanceMeters(lat, lng, destStop.lat, destStop.lng));
+  const stopsLeft = Math.max(0, stops.length - 1 - bestIdx);
+  const atCurrStop = distToCurr <= RIDE_STOP_HERE_M;
+
+  document.getElementById("hud-board-label").textContent = atCurrStop ? "Current stop" : "Nearest stop";
+  document.getElementById("hud-current-stop").textContent = currStop.name;
+  document.getElementById("hud-next-stop").textContent = nextStop ? nextStop.name : "Destination reached";
+
+  if (realNearestDist > 420) {
+    hudRideStatusText.textContent = `Off route (${formatMetersShort(realNearestDist)} away) · Toward ${destStop.name}`;
+  } else if (distToDest <= 110 && (bestIdx >= stops.length - 2 || stops.length <= 2)) {
+    hudRideStatusText.textContent = `Arrived near ${destStop.name}`;
+    if (!state.liveRide.arrivedNotified) {
+      state.liveRide.arrivedNotified = true;
+      showToast(`Arrived near ${destStop.name}`);
+    }
+  } else {
+    const stopWord = stopsLeft === 1 ? "stop" : "stops";
+    hudRideStatusText.textContent = `Live · ${stopsLeft} ${stopWord} left · ${formatMetersShort(distToDest)} to ${destStop.name}`;
+  }
+
+  const dangerStopIds = getDangerStopIdsForRoute(route);
+  const stopListEl = document.getElementById("hud-stop-list");
+  if (stopListEl) {
+    stopListEl.innerHTML = stops
+      .map((s, idx) => {
+        const isDanger = dangerStopIds.has(s.id);
+        const isHere = idx === bestIdx && atCurrStop;
+        const cls = [
+          isDanger ? "is-danger" : "",
+          idx < bestIdx ? "is-passed" : "",
+          isHere ? "is-current" : ""
+        ].filter(Boolean).join(" ");
+        const tag = isHere
+          ? "Here"
+          : idx === stops.length - 1
+            ? "Exit"
+            : isDanger
+              ? "Alert"
+              : idx < bestIdx
+                ? "Passed"
+                : idx === 0
+                  ? "Board"
+                  : "";
+        return `<li class="${cls}"><span>${escapeHtml(s.name)}</span><span class="meta-text">${tag}</span></li>`;
+      })
+      .join("");
+  }
+
+  for (let look = bestIdx; look <= Math.min(stops.length - 1, bestIdx + 2); look++) {
+    const upcoming = stops[look];
+    if (dangerStopIds.has(upcoming.id) && !state.liveRide.warnedDangerIds.has(upcoming.id)) {
+      state.liveRide.warnedDangerIds.add(upcoming.id);
+      const ahead = look - bestIdx;
+      showToast(
+        ahead === 0
+          ? `Alert right at ${upcoming.name}`
+          : `Alert ${ahead} stop${ahead > 1 ? "s" : ""} ahead at ${upcoming.name}`
+      );
+    }
+  }
+}
+
+function attachRideWatcher(highAccuracy = true) {
+  if (state.liveRide.watchId !== null) {
+    navigator.geolocation.clearWatch(state.liveRide.watchId);
+    state.liveRide.watchId = null;
+  }
+  state.liveRide.watchId = navigator.geolocation.watchPosition(
+    (pos) => updateLiveRideFromCoords(pos.coords.latitude, pos.coords.longitude),
+    (err) => {
+      if (highAccuracy && err?.code === 3) {
+        // High-accuracy GPS timed out indoors -> fall back cleanly to standard location
+        attachRideWatcher(false);
+        return;
+      }
+      if (!state.liveRide.hasLiveFix) {
+        hudRideStatusText.textContent = "Waiting for GPS lock...";
+      }
+    },
+    {
+      enableHighAccuracy: highAccuracy,
+      maximumAge: highAccuracy ? 5000 : 12000,
+      timeout: highAccuracy ? 12000 : 20000
+    }
+  );
+}
+
+function beginVerifiedLiveRide(coords) {
+  const check = evaluateRideEligibility(state.activeRoute, coords);
+  if (!check.eligible) {
+    syncLiveRideUI();
+    showToast(`You're ${formatMetersShort(check.distToBoard)} from ${check.boardName}. Move within ${RIDE_BOARD_MAX_M} m to start.`);
+    return;
+  }
+
+  state.liveRide.active = true;
+  state.liveRide.routeShort = state.activeRoute.shortName;
+  state.liveRide.followGps = true;
+  state.liveRide.currentStopIdx = 0;
+  state.liveRide.warnedDangerIds = new Set();
+  state.liveRide.arrivedNotified = false;
+  state.liveRide.hasLiveFix = false;
+  syncLiveRideUI();
+  updateLiveRideFromCoords(coords.lat, coords.lng);
+  attachRideWatcher(true);
+  showToast(`Tracking Bus ${state.activeRoute.shortName} live`);
+}
+
+function startLiveRide() {
+  if (!state.activeRoute) return;
+  if (!navigator.geolocation) {
+    showToast("GPS is not supported on this device.");
+    return;
+  }
+
+  // Always verify current distance before permitting ride start
+  hudRideBtn.disabled = true;
+  hudRideBtn.textContent = "Checking your distance...";
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      state.userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, false);
+      beginVerifiedLiveRide(state.userCoords);
+    },
+    () => {
+      if (state.userCoords) {
+        beginVerifiedLiveRide(state.userCoords);
+      } else {
+        syncLiveRideUI();
+        showToast("Turn on Location Services to start a live ride.");
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 6000, timeout: 8000 }
+  );
+}
+
+function stopLiveRide(notify = true) {
+  if (state.liveRide.watchId !== null) {
+    navigator.geolocation.clearWatch(state.liveRide.watchId);
+    state.liveRide.watchId = null;
+  }
+  const wasActive = state.liveRide.active;
+  state.liveRide.active = false;
+  state.liveRide.routeShort = null;
+  state.liveRide.hasLiveFix = false;
+  syncLiveRideUI();
+  if (wasActive && state.activeRoute) {
+    renderRouteOnFullMap(state.activeRoute, false);
+    if (notify) showToast("Ride tracking ended");
+  }
+}
+
+function toggleLiveRide() {
+  if (state.liveRide.active) stopLiveRide(true);
+  else startLiveRide();
+}
+
+hudRideBtn?.addEventListener("click", toggleLiveRide);
+
+if (mapCtrl?.map) {
+  mapCtrl.map.on("dragstart", () => {
+    if (state.liveRide.active) state.liveRide.followGps = false;
+  });
+}
+document.getElementById("map-locate-btn")?.addEventListener("click", () => {
+  if (state.liveRide.active) state.liveRide.followGps = true;
+  setTimeout(syncLiveRideUI, 800);
+});
