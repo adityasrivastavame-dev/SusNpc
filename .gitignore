@@ -1,0 +1,9 @@
+.DS_Store
+scripts/rt_gtfs.zip
+scripts/linea12_winter.pdf
+node_modules/
+js/firebase-config.js
+.env
+.env.*
+.firebaserc
+.vercel
