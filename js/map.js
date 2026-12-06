@@ -182,15 +182,16 @@ export class MapController {
       return;
     }
 
-    const { animate = true, walkFrom = null } = options;
+    const { animate = true, walkFrom = null, shapeCoords = null } = options;
     const isDark = this.darkQuery.matches;
-    const latLngs = orderedStops.map((s) => [s.lat, s.lng]);
+    const stopLatLngs = orderedStops.map((s) => [s.lat, s.lng]);
+    const latLngs = Array.isArray(shapeCoords) && shapeCoords.length >= 2 ? shapeCoords : stopLatLngs;
     const routeColor = isDark ? "#0a84ff" : "#007aff";
 
-    const allBoundsPts = [...latLngs];
+    const allBoundsPts = [...latLngs, ...stopLatLngs];
     if (walkFrom && typeof walkFrom.lat === "number") {
       allBoundsPts.push([walkFrom.lat, walkFrom.lng]);
-      L.polyline([[walkFrom.lat, walkFrom.lng], latLngs[0]], {
+      L.polyline([[walkFrom.lat, walkFrom.lng], stopLatLngs[0]], {
         renderer: this.canvasRenderer,
         color: isDark ? "#aaaaaa" : "#6e6e73",
         weight: 3,
@@ -204,7 +205,7 @@ export class MapController {
       color: routeColor,
       weight: 3,
       opacity: 0.2,
-      smoothFactor: 1.5
+      smoothFactor: 0.8
     }).addTo(this.routeLayer);
 
     const activeLine = L.polyline(animate ? [latLngs[0]] : latLngs, {
@@ -214,7 +215,7 @@ export class MapController {
       opacity: 0.95,
       lineCap: "round",
       lineJoin: "round",
-      smoothFactor: 1.5
+      smoothFactor: 0.8
     }).addTo(this.routeLayer);
 
     const stepStride = orderedStops.length > 25 ? 2 : 1;

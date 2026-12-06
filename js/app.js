@@ -80,186 +80,151 @@ const state = {
 
 const mapCtrl = new MapController("map");
 let shapesById = {};
-const osrmRouteCache = new Map();
+let roadSegments = {};
+let roadSegmentsLoaded = false;
 
-const shapesPromise = fetch("data/imperia-shapes.json")
+const shapesPromise = fetch("data/imperia-shapes.json?v=3")
   .then((res) => (res.ok ? res.json() : {}))
   .then((data) => {
-    shapesById = data || {};
-    const target = state.activeRoute || state.previewRoute;
-    if (target && target.shapeId && !target._roadSnapped) {
-      const sliced = sliceShapeForStops(target.shapeId, target.orderedStops, !!target.isFullLine);
-      if (sliced) {
-        target.shapeCoords = sliced;
-        target._roadSnapped = String(target.shapeId).startsWith("osrm_");
-        if (state.activeTab === "home" && state.previewRoute === target) previewRouteOnHomeMap(target);
-        else if (state.activeTab === "maps" && state.activeRoute === target) renderRouteOnFullMap(target, true);
-      }
+    if (data && data.v === 2 && data.segments) {
+      roadSegments = data.segments;
+    } else if (data && typeof data === "object") {
+      shapesById = data;
     }
+    roadSegmentsLoaded = true;
+
+    const rerenderTarget = (route, surface) => {
+      if (!route || !route.orderedStops?.length) return;
+      const built = buildRoadCoordsForStops(route.orderedStops);
+      route.shapeCoords = built.coords;
+      route._roadSnapped = built.missingPairs.length === 0;
+      if (surface === "home" && state.activeTab === "home" && state.previewRoute === route) {
+        previewRouteOnHomeMap(route);
+      } else if (surface === "maps" && state.activeTab === "maps" && state.activeRoute === route) {
+        renderRouteOnFullMap(route, true);
+      }
+    };
+    if (state.previewRoute) rerenderTarget(state.previewRoute, "home");
+    if (state.activeRoute && state.activeRoute !== state.previewRoute) rerenderTarget(state.activeRoute, "maps");
   })
-  .catch(() => {});
+  .catch(() => {
+    roadSegmentsLoaded = true;
+  });
+
+function buildRoadCoordsForStops(orderedStops) {
+  if (!Array.isArray(orderedStops) || orderedStops.length < 2) {
+    return { coords: null, missingPairs: [] };
+  }
+  const coords = [];
+  const missingPairs = [];
+  let matchedLegs = 0;
+
+  for (let i = 0; i < orderedStops.length - 1; i++) {
+    const a = orderedStops[i];
+    const b = orderedStops[i + 1];
+    if (!a || !b) continue;
+    const key = `${a.id}>${b.id}`;
+    const seg = roadSegments[key];
+    if (Array.isArray(seg) && seg.length >= 2) {
+      matchedLegs += 1;
+      if (coords.length) coords.push(...seg.slice(1));
+      else coords.push(...seg);
+    } else {
+      missingPairs.push({ a, b, key });
+      if (coords.length === 0) coords.push([a.lat, a.lng]);
+      coords.push([b.lat, b.lng]);
+    }
+  }
+
+  return {
+    coords: coords.length >= 2 ? coords : null,
+    missingPairs,
+    matchedLegs
+  };
+}
 
 function getFullShapeCoords(shapeId, orderedStops) {
-  const shape = shapeId ? shapesById[shapeId] : null;
-  if (Array.isArray(shape) && shape.length >= 2) return shape;
+  const built = buildRoadCoordsForStops(orderedStops);
+  if (built.coords && built.matchedLegs > 0) return built.coords;
   return (orderedStops || []).map((s) => [s.lat, s.lng]);
 }
 
-function findClosestShapeIndices(shape, lat, lng, maxDistM = 280) {
-  const hits = [];
-  let bestIdx = 0;
-  let bestD = Infinity;
-  let inZone = false;
-  let zoneBestIdx = -1;
-  let zoneBestD = Infinity;
-
-  for (let i = 0; i < shape.length; i++) {
-    const d = getDistanceMeters(lat, lng, shape[i][0], shape[i][1]);
-    if (d < bestD) {
-      bestD = d;
-      bestIdx = i;
-    }
-    if (d <= maxDistM) {
-      if (!inZone) {
-        inZone = true;
-        zoneBestIdx = i;
-        zoneBestD = d;
-      } else if (d < zoneBestD) {
-        zoneBestIdx = i;
-        zoneBestD = d;
-      }
-    } else if (inZone) {
-      hits.push({ idx: zoneBestIdx, dist: zoneBestD });
-      inZone = false;
-    }
-  }
-  if (inZone) hits.push({ idx: zoneBestIdx, dist: zoneBestD });
-  if (hits.length === 0) hits.push({ idx: bestIdx, dist: bestD });
-  return hits;
-}
-
 function sliceShapeForStops(shapeId, orderedStops, fullLine = false) {
-  const shape = shapeId ? shapesById[shapeId] : null;
-  if (!Array.isArray(shape) || shape.length < 2) return null;
-  if (fullLine || !orderedStops || orderedStops.length < 2) return shape;
-
-  const board = orderedStops[0];
-  const drop = orderedStops[orderedStops.length - 1];
-  const mid = orderedStops[Math.floor(orderedStops.length / 2)];
-
-  const startHits = findClosestShapeIndices(shape, board.lat, board.lng, 320);
-  const endHits = findClosestShapeIndices(shape, drop.lat, drop.lng, 320);
-
-  let bestPair = null;
-  let bestCost = Infinity;
-
-  for (const s of startHits) {
-    for (const e of endHits) {
-      if (e.idx <= s.idx) continue;
-      let midPenalty = 0;
-      if (orderedStops.length >= 3) {
-        let minMid = Infinity;
-        const step = Math.max(1, Math.floor((e.idx - s.idx) / 28));
-        for (let k = s.idx; k <= e.idx; k += step) {
-          const dm = getDistanceMeters(mid.lat, mid.lng, shape[k][0], shape[k][1]);
-          if (dm < minMid) minMid = dm;
-        }
-        midPenalty = minMid * 1.4;
-      }
-      const cost = s.dist + e.dist + midPenalty;
-      if (cost < bestCost) {
-        bestCost = cost;
-        bestPair = [s.idx, e.idx];
-      }
-    }
-  }
-
-  if (!bestPair) return null;
-  const sliced = shape.slice(bestPair[0], bestPair[1] + 1);
-  return sliced.length >= 2 ? sliced : null;
+  const built = buildRoadCoordsForStops(orderedStops);
+  return built.coords;
 }
 
-function isRoadDetailed(coords, orderedStops) {
-  if (!Array.isArray(coords) || coords.length < 2) return false;
-  if (!orderedStops || orderedStops.length < 2) return coords.length >= 4;
-  return coords.length >= Math.max(orderedStops.length + 3, Math.round(orderedStops.length * 1.6));
-}
-
-async function snapStopsToRoadsOSRM(orderedStops) {
-  if (!orderedStops || orderedStops.length < 2) return null;
-  const key = orderedStops.map((s) => s.id || `${s.lat.toFixed(4)},${s.lng.toFixed(4)}`).join("|");
-  if (osrmRouteCache.has(key)) return osrmRouteCache.get(key);
-
-  const dedup = [];
-  for (const s of orderedStops) {
-    if (!dedup.length || getDistanceMeters(dedup[dedup.length - 1].lat, dedup[dedup.length - 1].lng, s.lat, s.lng) > 5) {
-      dedup.push(s);
-    }
-  }
-  if (dedup.length < 2) return null;
-
-  const stitched = [];
-  const chunkSize = 25;
-  for (let i = 0; i < dedup.length - 1; ) {
-    const end = Math.min(dedup.length, i + chunkSize);
-    const chunk = dedup.slice(i, end);
-    const coordStr = chunk.map((s) => `${s.lng.toFixed(6)},${s.lat.toFixed(6)}`).join(";");
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&continue_straight=true`;
+async function fetchMissingPairLiveOSRM(a, b) {
+  const servers = [
+    "https://routing.openstreetmap.de/routed-car/route/v1/driving",
+    "https://router.project-osrm.org/route/v1/driving"
+  ];
+  const path = `/${a.lng.toFixed(6)},${a.lat.toFixed(6)};${b.lng.toFixed(6)},${b.lat.toFixed(6)}?overview=full&geometries=geojson`;
+  for (const base of servers) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
+      const res = await fetch(base + path);
+      if (!res.ok) continue;
       const data = await res.json();
       const geom = data?.routes?.[0]?.geometry?.coordinates;
-      if (!Array.isArray(geom) || geom.length < 2) return null;
-      const pts = geom.map(([lng, lat]) => [lat, lng]);
-      if (stitched.length) stitched.push(...pts.slice(1));
-      else stitched.push(...pts);
+      if (Array.isArray(geom) && geom.length >= 2) {
+        return geom.map(([lng, lat]) => [lat, lng]);
+      }
     } catch {
-      return null;
+      // try next server
     }
-    if (end >= dedup.length) break;
-    i = end - 1;
-  }
-
-  if (stitched.length >= 2) {
-    osrmRouteCache.set(key, stitched);
-    return stitched;
   }
   return null;
 }
 
 function ensureRoadSnappedRoute(route, surface) {
   if (!route || !route.orderedStops || route.orderedStops.length < 2) return;
-  const isPrebakedOsrm = String(route.shapeId || "").startsWith("osrm_") && Array.isArray(route.shapeCoords) && route.shapeCoords.length >= 2;
-  if (route._roadSnapped || isPrebakedOsrm || isRoadDetailed(route.shapeCoords, route.orderedStops)) {
+
+  const built = buildRoadCoordsForStops(route.orderedStops);
+  if (built.coords) route.shapeCoords = built.coords;
+  if (built.missingPairs.length === 0) {
     route._roadSnapped = true;
     return;
   }
+
+  // Wait for prebaked JSON to finish loading before hitting live OSRM
+  if (!roadSegmentsLoaded) return;
   if (route._snappingInFlight) return;
   route._snappingInFlight = true;
 
-  snapStopsToRoadsOSRM(route.orderedStops).then((pts) => {
+  (async () => {
+    let updated = false;
+    for (const pair of built.missingPairs.slice(0, 12)) {
+      if (roadSegments[pair.key]) continue;
+      const pts = await fetchMissingPairLiveOSRM(pair.a, pair.b);
+      if (pts && pts.length >= 2) {
+        roadSegments[pair.key] = pts;
+        updated = true;
+      }
+    }
     route._snappingInFlight = false;
-    if (!pts || pts.length < 2) return;
-    route.shapeCoords = pts;
-    route._roadSnapped = true;
+    if (!updated) return;
+
+    const rebuilt = buildRoadCoordsForStops(route.orderedStops);
+    route.shapeCoords = rebuilt.coords;
+    route._roadSnapped = rebuilt.missingPairs.length === 0;
     const dangerIds = getDangerStopIdsForRoute(route);
+
     if (surface === "home" && state.activeTab === "home" && state.previewRoute === route) {
       mapCtrl.renderRoute(route.orderedStops, dangerIds, {
         animate: false,
         walkFrom: route.walkOrigin || null,
-        shapeCoords: pts
+        shapeCoords: route.shapeCoords
       });
       mapCtrl.renderPings(getActivePings());
     } else if (surface === "maps" && state.activeTab === "maps" && state.activeRoute === route) {
       mapCtrl.renderRoute(route.orderedStops, dangerIds, {
         animate: false,
         walkFrom: route.walkOrigin || null,
-        shapeCoords: pts
+        shapeCoords: route.shapeCoords
       });
       mapCtrl.renderPings(getActivePings());
     }
-  });
+  })();
 }
 
 // ==================== FUZZY & ALIAS SEARCH HELPERS ====================
@@ -1288,8 +1253,10 @@ function previewRouteOnHomeMap(route) {
     return;
   }
   const dangerIds = getDangerStopIdsForRoute(route);
-  if (!route.shapeCoords) {
-    route.shapeCoords = sliceShapeForStops(route.shapeId, route.orderedStops, !!route.isFullLine);
+  if (!route._roadSnapped) {
+    const built = buildRoadCoordsForStops(route.orderedStops);
+    if (built.coords) route.shapeCoords = built.coords;
+    if (built.missingPairs.length === 0 && roadSegmentsLoaded) route._roadSnapped = true;
   }
   mapCtrl.renderRoute(route.orderedStops, dangerIds, {
     animate: true,
@@ -1535,8 +1502,10 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
   if (state.liveRide?.active && state.liveRide.routeShort !== route.shortName) {
     stopLiveRide(false);
   }
-  if (!route.shapeCoords) {
-    route.shapeCoords = sliceShapeForStops(route.shapeId, stops, !!route.isFullLine);
+  if (!route._roadSnapped) {
+    const built = buildRoadCoordsForStops(stops);
+    if (built.coords) route.shapeCoords = built.coords;
+    if (built.missingPairs.length === 0 && roadSegmentsLoaded) route._roadSnapped = true;
   }
   if (redrawRoute) {
     mapCtrl.renderRoute(stops, dangerStopIds, {
