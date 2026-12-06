@@ -894,7 +894,430 @@ document.getElementById("close-auth-btn").addEventListener("click", () => {
 });
 
 // ==================== HYBRID SEARCH ====================
-function searchLocalStops(query) {
+const IMPERIA_LANDMARKS = [
+  {
+    "title": "Piazza Dante",
+    "subtitle": "Imperia City Center · Oneglia Bus Hub",
+    "lat": 43.89021,
+    "lng": 8.03958,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "piazza dante",
+      "dante",
+      "oneglia",
+      "city center",
+      "center",
+      "centro",
+      "imperia center",
+      "largo nannollo piana",
+      "nannollo"
+    ]
+  },
+  {
+    "title": "Università di Imperia",
+    "subtitle": "Via Nizza · UniGe Campus",
+    "lat": 43.872897,
+    "lng": 8.010497,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "universita",
+      "university",
+      "uni",
+      "unige",
+      "campus",
+      "college",
+      "via nizza",
+      "polo universitario"
+    ],
+    "stopIds": [
+      "31015",
+      "32039"
+    ]
+  },
+  {
+    "title": "Stazione di Imperia",
+    "subtitle": "Imperia Train Station · Via Argine Destro",
+    "lat": 43.89692,
+    "lng": 8.03167,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "stazione",
+      "stazione imperia",
+      "imperia fs",
+      "train station",
+      "station",
+      "railway",
+      "trenitalia",
+      "treno"
+    ]
+  },
+  {
+    "title": "Comune di Imperia",
+    "subtitle": "City Hall · Viale Giacomo Matteotti",
+    "lat": 43.889411,
+    "lng": 8.033207,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "comune",
+      "commune",
+      "comune di imperia",
+      "municipio",
+      "city hall",
+      "town hall",
+      "matteotti",
+      "viale matteotti"
+    ]
+  },
+  {
+    "title": "Ospedale di Imperia",
+    "subtitle": "Via Sant'Agata · Civil Hospital",
+    "lat": 43.89098,
+    "lng": 8.03383,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "ospedale",
+      "ospedale imperia",
+      "hospital",
+      "pronto soccorso",
+      "sant agata"
+    ]
+  },
+  {
+    "title": "Porto Maurizio",
+    "subtitle": "Piazza Roma · Via Cascione Center",
+    "lat": 43.878285,
+    "lng": 8.016057,
+    "isPlaceCentroid": false,
+    "popular": true,
+    "aliases": [
+      "porto maurizio",
+      "piazza roma",
+      "via cascione",
+      "cascione",
+      "parasio",
+      "duomo",
+      "porto"
+    ]
+  },
+  {
+    "title": "Borgo Marina",
+    "subtitle": "Imperia Beach & Tourist Harbor",
+    "lat": 43.8723,
+    "lng": 8.0191,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "borgo marina",
+      "marina",
+      "beach",
+      "spiaggia",
+      "spiaggia d oro",
+      "porto turistico"
+    ]
+  },
+  {
+    "title": "Calata Cuneo",
+    "subtitle": "Oneglia Harborfront & Restaurants",
+    "lat": 43.8862,
+    "lng": 8.0422,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "calata cuneo",
+      "cuneo",
+      "oneglia port",
+      "harbor",
+      "harbour"
+    ]
+  },
+  {
+    "title": "Borgo Prino",
+    "subtitle": "Imperia West Beachfront",
+    "lat": 43.870343,
+    "lng": 8.003092,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "borgo prino",
+      "prino",
+      "prino beach"
+    ]
+  },
+  {
+    "title": "Borgo Foce",
+    "subtitle": "Imperia Porto Maurizio Coast",
+    "lat": 43.8703,
+    "lng": 8.0121,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "borgo foce",
+      "foce"
+    ]
+  },
+  {
+    "title": "Piazza Ulisse Calvi",
+    "subtitle": "Imperia Oneglia",
+    "lat": 43.888756,
+    "lng": 8.044811,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "piazza calvi",
+      "ulisse calvi",
+      "calvi"
+    ]
+  },
+  {
+    "title": "Piazza Mameli",
+    "subtitle": "Imperia Porto Maurizio",
+    "lat": 43.8778,
+    "lng": 8.0156,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "piazza mameli",
+      "mameli"
+    ]
+  },
+  {
+    "title": "Olio Carli / Museo dell'Olivo",
+    "subtitle": "Via Garessio · Imperia",
+    "lat": 43.895345,
+    "lng": 8.037446,
+    "isPlaceCentroid": false,
+    "popular": false,
+    "aliases": [
+      "olio carli",
+      "carli",
+      "museo dell olivo",
+      "via garessio"
+    ]
+  },
+  {
+    "title": "Caramagna",
+    "subtitle": "Imperia North-West",
+    "lat": 43.8906,
+    "lng": 8.0063,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "caramagna"
+    ]
+  },
+  {
+    "title": "Piani di Imperia",
+    "subtitle": "Imperia Valley",
+    "lat": 43.883962,
+    "lng": 7.9949,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "piani",
+      "piani di imperia"
+    ]
+  },
+  {
+    "title": "Castelvecchio",
+    "subtitle": "Imperia Oneglia North",
+    "lat": 43.902581,
+    "lng": 8.030743,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "castelvecchio"
+    ]
+  },
+  {
+    "title": "Diano Marina",
+    "subtitle": "Town Center · Line 12",
+    "lat": 43.90841,
+    "lng": 8.08216,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "diano",
+      "diano marina"
+    ]
+  },
+  {
+    "title": "San Bartolomeo al Mare",
+    "subtitle": "Riviera · Line 12",
+    "lat": 43.92123,
+    "lng": 8.10126,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "san bartolomeo",
+      "bartolomeo"
+    ]
+  },
+  {
+    "title": "Andora (Stazione FS)",
+    "subtitle": "Andora Terminal · Line 12",
+    "lat": 43.94958,
+    "lng": 8.14377,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "andora",
+      "andora fs",
+      "andora station"
+    ]
+  },
+  {
+    "title": "San Lorenzo al Mare",
+    "subtitle": "Coast & Bike Path · Line 12",
+    "lat": 43.8536,
+    "lng": 7.9638,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "san lorenzo",
+      "san lorenzo al mare"
+    ]
+  },
+  {
+    "title": "Arma di Taggia",
+    "subtitle": "Bus & Train Hub · Line 12",
+    "lat": 43.83471,
+    "lng": 7.85494,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "arma",
+      "taggia",
+      "arma di taggia"
+    ]
+  },
+  {
+    "title": "Sanremo Autostazione",
+    "subtitle": "Sanremo Central Bus Station · Line 12",
+    "lat": 43.8183,
+    "lng": 7.7785,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "sanremo",
+      "san remo",
+      "sanremo station",
+      "autostazione"
+    ]
+  },
+  {
+    "title": "Dolcedo",
+    "subtitle": "Val Prino · Line 23",
+    "lat": 43.9071,
+    "lng": 7.95179,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "dolcedo"
+    ]
+  },
+  {
+    "title": "Bordighera",
+    "subtitle": "Town Center",
+    "lat": 43.77785,
+    "lng": 7.66941,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "bordighera"
+    ]
+  },
+  {
+    "title": "Ventimiglia",
+    "subtitle": "Town Center & Station",
+    "lat": 43.79195,
+    "lng": 7.60751,
+    "isPlaceCentroid": true,
+    "popular": false,
+    "aliases": [
+      "ventimiglia"
+    ]
+  }
+];
+
+function searchLandmarks(query) {
+  const qNorm = normSearchText(query);
+  const qSq = squashDoubleLetters(qNorm);
+  const ref = state.userCoords || IMPERIA_CENTER;
+
+  if (!qNorm) {
+    return IMPERIA_LANDMARKS.filter((l) => l.popular).map((l) => ({
+      type: "landmark",
+      landmark: l,
+      title: l.title,
+      subtitle: l.subtitle,
+      lat: l.lat,
+      lng: l.lng,
+      score: 100
+    }));
+  }
+
+  const tokens = qNorm.split(" ").filter(Boolean);
+  const results = [];
+
+  for (const l of IMPERIA_LANDMARKS) {
+    const titleNorm = normSearchText(l.title);
+    const titleSq = squashDoubleLetters(titleNorm);
+    const aliasTexts = [l.title, l.subtitle, ...(l.aliases || [])].map(normSearchText);
+    const combinedNorm = aliasTexts.join(" ");
+    const combinedSq = squashDoubleLetters(combinedNorm);
+    const wordsNorm = combinedNorm.split(" ").filter(Boolean);
+    const wordsSq = wordsNorm.map(squashDoubleLetters);
+
+    // Exact or prefix match on title or any primary alias gets Google-style #1 priority
+    let directBonus = 0;
+    if (titleNorm === qNorm || titleSq === qSq) directBonus = 130;
+    else if ((l.aliases || []).some((a) => {
+      const an = normSearchText(a);
+      return an === qNorm || squashDoubleLetters(an) === qSq;
+    })) directBonus = 122;
+    else if (titleNorm.startsWith(qNorm) || titleSq.startsWith(qSq)) directBonus = 104;
+    else if ((l.aliases || []).some((a) => {
+      const an = normSearchText(a);
+      return an.startsWith(qNorm) || squashDoubleLetters(an).startsWith(qSq);
+    })) directBonus = 94;
+
+    let tokenSum = 0;
+    let matched = 0;
+    for (const token of tokens) {
+      const sc = scoreFuzzyToken(token, combinedNorm, combinedSq, wordsNorm, wordsSq);
+      if (sc > 0) {
+        matched += 1;
+        tokenSum += sc;
+      }
+    }
+
+    if (matched !== tokens.length && directBonus === 0) continue;
+
+    const avgToken = tokens.length ? tokenSum / tokens.length : 0;
+    const distKm = getDistanceMeters(ref.lat, ref.lng, l.lat, l.lng) / 1000;
+    const proxBonus = Math.max(-18, 28 - distKm * 1.15);
+    const totalScore = 45 + directBonus + avgToken + proxBonus + (l.popular ? 10 : 0);
+
+    results.push({
+      type: "landmark",
+      landmark: l,
+      title: l.title,
+      subtitle: l.subtitle,
+      lat: l.lat,
+      lng: l.lng,
+      score: totalScore
+    });
+  }
+
+  return results.sort((a, b) => b.score - a.score).slice(0, 5);
+}
+
+function searchLocalStopsScored(query) {
   const qNorm = normSearchText(query);
   const ref = state.userCoords || IMPERIA_CENTER;
 
@@ -905,14 +1328,13 @@ function searchLocalStops(query) {
           getDistanceMeters(ref.lat, ref.lng, a.lat, a.lng) -
           getDistanceMeters(ref.lat, ref.lng, b.lat, b.lng)
       )
-      .slice(0, 7);
+      .slice(0, 6)
+      .map((s) => ({ stop: s, score: 50, distKm: getDistanceMeters(ref.lat, ref.lng, s.lat, s.lng) / 1000 }));
   }
 
   const tokens = qNorm.split(" ").filter(Boolean);
   const aliasExpansions = new Set();
-  if (SEARCH_ALIASES[qNorm]) {
-    SEARCH_ALIASES[qNorm].forEach((a) => aliasExpansions.add(a));
-  }
+  if (SEARCH_ALIASES[qNorm]) SEARCH_ALIASES[qNorm].forEach((a) => aliasExpansions.add(a));
   tokens.forEach((t) => {
     const tSq = squashDoubleLetters(t);
     if (SEARCH_ALIASES[t]) SEARCH_ALIASES[t].forEach((a) => aliasExpansions.add(a));
@@ -926,14 +1348,12 @@ function searchLocalStops(query) {
     const haySquashed = squashDoubleLetters(hayNorm);
     const wordsNorm = hayNorm.split(" ").filter(Boolean);
     const wordsSquashed = wordsNorm.map(squashDoubleLetters);
-    const linesStr = (s.lines || []).map((l) => l.toLowerCase()).join(" ");
 
     let totalScore = 0;
     let matchedCount = 0;
 
     for (const token of tokens) {
       let tScore = scoreFuzzyToken(token, hayNorm, haySquashed, wordsNorm, wordsSquashed);
-      // Also allow matching by bus line serving this stop (e.g. "12 dante")
       if (tScore === 0 && (s.lines || []).some((l) => l.toLowerCase() === token)) {
         tScore = 58;
       }
@@ -950,7 +1370,6 @@ function searchLocalStops(query) {
       }
     }
 
-    // Whole-query alias boost (e.g. "town hall", "commune", "uni")
     if (matchedCount < tokens.length && aliasList.length > 0) {
       let bestAlias = 0;
       for (const al of aliasList) {
@@ -959,26 +1378,32 @@ function searchLocalStops(query) {
       }
       if (bestAlias > 0) {
         matchedCount = tokens.length;
-        totalScore = Math.max(totalScore, bestAlias * 0.9);
+        totalScore = Math.max(totalScore, bestAlias * 0.88);
       }
     }
 
     if (matchedCount !== tokens.length) continue;
 
-    if (hayNorm.startsWith(qNorm)) totalScore += 28;
-    else if (haySquashed.startsWith(squashDoubleLetters(qNorm))) totalScore += 22;
-    if (linesStr && tokens.some((t) => linesStr.includes(t))) totalScore += 6;
+    let avgScore = totalScore / Math.max(1, tokens.length);
+    if (hayNorm === qNorm) avgScore += 36;
+    else if (hayNorm.startsWith(qNorm)) avgScore += 24;
+    else if (haySquashed.startsWith(squashDoubleLetters(qNorm))) avgScore += 18;
 
-    // Proximity boost so Imperia / nearby stops always outrank distant Ventimiglia/Sanremo stops
+    // Hub importance bonus (30-line hubs beat 1-line stops) + strong Imperia proximity curve
+    const lineBonus = Math.min(24, (s.lines?.length || 1) * 1.6);
     const distKm = getDistanceMeters(ref.lat, ref.lng, s.lat, s.lng) / 1000;
-    const proxBonus = Math.max(0, 26 - distKm * 1.4);
-    scored.push({ stop: s, score: totalScore + proxBonus, distKm });
+    const proxBonus = distKm <= 3.5 ? (30 - distKm * 3.5) : Math.max(-45, 18 - distKm * 2.4);
+
+    scored.push({ stop: s, score: avgScore + lineBonus + proxBonus, distKm });
   }
 
   return scored
     .sort((a, b) => b.score - a.score || a.distKm - b.distKm)
-    .slice(0, 7)
-    .map((item) => item.stop);
+    .slice(0, 8);
+}
+
+function searchLocalStops(query) {
+  return searchLocalStopsScored(query).map((x) => x.stop);
 }
 
 function searchMatchingBusLines(query) {
@@ -1005,190 +1430,464 @@ function searchMatchingBusLines(query) {
       total += sc;
     }
     if (!ok) continue;
-    if (normSearchText(r.shortName) === qNorm) total += 50;
-    scored.push({ route: r, score: total });
+    const isExactNum = normSearchText(r.shortName) === qNorm;
+    if (isExactNum) total += 90;
+    scored.push({ route: r, score: total, isExactNum });
   }
 
   return scored
     .sort((a, b) => b.score - a.score)
-    .slice(0, 4)
-    .map((item) => item.route);
+    .slice(0, 3);
 }
 
+const placeSearchCache = new Map();
+
 async function searchPhotonPlaces(query, signal) {
-  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=43.886&lon=8.033&bbox=${PHOTON_BBOX}&limit=4`;
-  const res = await fetch(url, { signal });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.features || []).map((f) => {
-    const p = f.properties || {};
-    const [lng, lat] = f.geometry.coordinates;
-    const title = p.name || p.street || "Place";
-    const subParts = [p.street !== title ? p.street : "", p.city || p.town || p.village || ""].filter(Boolean);
-    const isPlaceCentroid = ["city", "town", "village", "municipality", "locality", "suburb"].includes(p.type);
-    return {
-      isPlace: true,
-      isPlaceCentroid,
-      title,
-      subtitle: subParts.join(", ") || "Provincia di Imperia",
-      lat,
-      lng
-    };
-  });
+  const ref = state.userCoords || IMPERIA_CENTER;
+  const cacheKey = `${normSearchText(query)}|${ref.lat.toFixed(2)},${ref.lng.toFixed(2)}`;
+  if (placeSearchCache.has(cacheKey)) return placeSearchCache.get(cacheKey);
+
+  const bbox = typeof PHOTON_BBOX === "string" ? PHOTON_BBOX : "7.49,43.74,8.20,44.12";
+  const photonUrl =
+    `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}` +
+    `&lat=${ref.lat.toFixed(4)}&lon=${ref.lng.toFixed(4)}&location_bias_scale=0.6&bbox=${bbox}&limit=8`;
+
+  let results = [];
+  try {
+    const res = await fetch(photonUrl, { signal });
+    if (res.ok) {
+      const data = await res.json();
+      results = (data.features || []).map((f) => {
+        const p = f.properties || {};
+        const [lng, lat] = f.geometry.coordinates;
+        const title = p.name || p.street || "Place";
+        const locality = p.city || p.town || p.village || p.county || "";
+        const subParts = [p.street && p.street !== title ? p.street : "", locality].filter(Boolean);
+        const isPlaceCentroid = ["city", "town", "village", "municipality", "locality", "suburb"].includes(p.type);
+        const osmVal = String(p.osm_value || "").toLowerCase();
+        const isImportant = ["square", "pedestrian", "university", "hospital", "station", "townhall", "attraction", "marketplace", "bus_station"].includes(osmVal);
+        return {
+          isPlace: true,
+          isPlaceCentroid,
+          isImportant,
+          title,
+          subtitle: subParts.join(", ") || "Provincia di Imperia",
+          cityNorm: normSearchText(locality),
+          lat,
+          lng
+        };
+      });
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+  }
+
+  // Free OpenStreetMap Nominatim fallback if Photon returned fewer than 2 strong local results
+  const imperiaHits = results.filter((r) => getDistanceMeters(ref.lat, ref.lng, r.lat, r.lng) <= 8000);
+  if (imperiaHits.length < 2 && query.trim().length >= 3) {
+    try {
+      const nomUrl =
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&bounded=1` +
+        `&viewbox=7.49,44.12,8.20,43.74&limit=6&q=${encodeURIComponent(query)}`;
+      const nRes = await fetch(nomUrl, { signal, headers: { "Accept-Language": "it,en" } });
+      if (nRes.ok) {
+        const nData = await nRes.json();
+        const nomPlaces = (nData || []).map((item) => {
+          const addr = item.address || {};
+          const lat = parseFloat(item.lat);
+          const lng = parseFloat(item.lon);
+          const title = item.name || addr.road || addr.pedestrian || (item.display_name || "").split(",")[0] || "Place";
+          const locality = addr.city || addr.town || addr.village || addr.municipality || "Imperia";
+          const subParts = [addr.road && addr.road !== title ? addr.road : "", locality].filter(Boolean);
+          const isPlaceCentroid = ["city", "town", "village", "municipality", "suburb"].includes(item.addresstype);
+          return {
+            isPlace: true,
+            isPlaceCentroid,
+            isImportant: ["square", "university", "hospital", "station", "townhall", "pedestrian"].includes(item.type),
+            title,
+            subtitle: subParts.join(", ") || "Provincia di Imperia",
+            cityNorm: normSearchText(locality),
+            lat,
+            lng
+          };
+        }).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+        results = [...results, ...nomPlaces];
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+    }
+  }
+
+  // Deduplicate nearby identical places
+  const unique = [];
+  for (const r of results) {
+    const dup = unique.find(
+      (u) =>
+        normSearchText(u.title) === normSearchText(r.title) &&
+        getDistanceMeters(u.lat, u.lng, r.lat, r.lng) < 180
+    );
+    if (!dup) unique.push(r);
+  }
+
+  if (placeSearchCache.size > 80) placeSearchCache.clear();
+  placeSearchCache.set(cacheKey, unique);
+  return unique;
+}
+
+function scoreExternalPlace(place, query) {
+  const qNorm = normSearchText(query);
+  const qSq = squashDoubleLetters(qNorm);
+  const ref = state.userCoords || IMPERIA_CENTER;
+  const titleNorm = normSearchText(place.title);
+  const titleSq = squashDoubleLetters(titleNorm);
+  const fullNorm = normSearchText(`${place.title} ${place.subtitle}`);
+  const wordsNorm = fullNorm.split(" ").filter(Boolean);
+  const wordsSq = wordsNorm.map(squashDoubleLetters);
+  const tokens = qNorm.split(" ").filter(Boolean);
+
+  let score = 0;
+  if (titleNorm === qNorm || titleSq === qSq) score += 108;
+  else if (titleNorm.startsWith(qNorm) || titleSq.startsWith(qSq)) score += 88;
+  else {
+    let sum = 0;
+    for (const t of tokens) sum += scoreFuzzyToken(t, fullNorm, squashDoubleLetters(fullNorm), wordsNorm, wordsSq);
+    score += tokens.length ? sum / tokens.length : 0;
+  }
+
+  if (place.isImportant) score += 14;
+  if (place.cityNorm === "imperia") score += 22;
+
+  const distKm = getDistanceMeters(ref.lat, ref.lng, place.lat, place.lng) / 1000;
+  const proxBonus = distKm <= 4 ? (28 - distKm * 3.5) : Math.max(-45, 16 - distKm * 2.2);
+  return score + proxBonus;
 }
 
 function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick, allowBusLinePick = false) {
-  let localItems = [];
-  let lineItems = [];
-  let placeItems = [];
+  let combinedItems = [];
+  let activeIdx = -1;
   let debounceId = null;
   let controller = null;
+  let lastPlaceItems = [];
 
   const updateClearBtn = () => {
     if (clearBtnEl) clearBtnEl.classList.toggle("hidden", inputEl.value.trim().length === 0);
   };
 
-  const renderDropdown = () => {
-    const combined = [];
-    let html = "";
+  const selectItem = (item) => {
+    if (!item) return;
+    listEl.classList.add("hidden");
+    activeIdx = -1;
 
-    if (allowBusLinePick && lineItems.length > 0) {
-      html += `<li class="sug-group-label">Bus Lines</li>`;
-      lineItems.forEach((r) => {
-        const idx = combined.length;
-        combined.push({ type: "route", route: r });
+    if (item.type === "route") {
+      inputEl.value = `Bus ${item.route.shortName} · ${item.route.displayName}`;
+      updateClearBtn();
+      if (snapNoteEl) snapNoteEl.classList.add("hidden");
+      inspectBusLineOnHome(item.route);
+      return;
+    }
+
+    if (item.type === "landmark") {
+      const l = item.landmark;
+      inputEl.value = l.title;
+      updateClearBtn();
+      const nearest = findNearestStop(l.lat, l.lng);
+      if (l.stopIds && l.stopIds.length > 0) {
+        const firstStop = state.stopsById.get(l.stopIds[0]);
+        if (snapNoteEl) snapNoteEl.classList.add("hidden");
+        onPick({
+          id: l.stopIds[0],
+          name: l.title,
+          lat: l.lat,
+          lng: l.lng,
+          stopIds: l.stopIds,
+          lines: firstStop?.lines || [],
+          isPlace: false,
+          isPlaceCentroid: false
+        });
+      } else {
+        if (snapNoteEl && nearest?.stop) {
+          snapNoteEl.textContent = `Nearest stop: ${nearest.stop.name} (${nearest.distance}m)`;
+          snapNoteEl.classList.remove("hidden");
+        }
+        onPick({
+          name: l.title,
+          lat: l.lat,
+          lng: l.lng,
+          isPlace: true,
+          isPlaceCentroid: !!l.isPlaceCentroid,
+          stopIds: nearest?.stop?.stopIds || [],
+          lines: nearest?.stop?.lines || []
+        });
+      }
+      return;
+    }
+
+    if (item.type === "stop") {
+      const s = item.stop;
+      inputEl.value = s.name;
+      updateClearBtn();
+      if (snapNoteEl) snapNoteEl.classList.add("hidden");
+      onPick(s);
+      return;
+    }
+
+    if (item.type === "place") {
+      const pl = item.place;
+      inputEl.value = pl.title;
+      updateClearBtn();
+      const nearest = findNearestStop(pl.lat, pl.lng);
+      if (snapNoteEl && nearest?.stop) {
+        snapNoteEl.textContent = `Nearest stop: ${nearest.stop.name} (${nearest.distance}m)`;
+        snapNoteEl.classList.remove("hidden");
+      }
+      onPick({
+        name: pl.title,
+        lat: pl.lat,
+        lng: pl.lng,
+        isPlace: true,
+        isPlaceCentroid: !!pl.isPlaceCentroid,
+        stopIds: nearest?.stop?.stopIds || [],
+        lines: nearest?.stop?.lines || []
+      });
+    }
+  };
+
+  const renderDropdown = (queryText) => {
+    const q = queryText.trim();
+    const qNorm = normSearchText(q);
+    combinedItems = [];
+    activeIdx = -1;
+
+    if (!qNorm) {
+      // Empty focus: show Popular Imperia spots + nearest stops right away
+      const pop = searchLandmarks("");
+      const nearStops = searchLocalStopsScored("").slice(0, 3);
+      let html = `<li class="sug-group-label">Popular in Imperia</li>`;
+      pop.forEach((lm) => {
+        const idx = combinedItems.length;
+        combinedItems.push(lm);
         html += `
           <li class="sug-item" data-idx="${idx}">
             <div class="sug-main">
-              <span class="sug-title">Bus ${escapeHtml(r.shortName)} · ${escapeHtml(r.displayName)}</span>
-              <span class="sug-sub">View full route &amp; stops on map</span>
+              <span class="sug-title">${escapeHtml(lm.title)}</span>
+              <span class="sug-sub">${escapeHtml(lm.subtitle)}</span>
             </div>
-            <span class="sug-tag place-tag">Bus</span>
+            <span class="sug-tag landmark-tag">Hub</span>
           </li>`;
       });
-    }
-
-    if (localItems.length > 0) {
-      html += `<li class="sug-group-label">${inputEl.value.trim() ? "Bus Stops" : "Nearby Bus Stops"}</li>`;
-      localItems.forEach((s) => {
-        const idx = combined.length;
-        combined.push({ type: "stop", stop: s });
-        html += `
-          <li class="sug-item" data-idx="${idx}">
-            <div class="sug-main">
-              <span class="sug-title">${escapeHtml(s.name)}</span>
-              <span class="sug-sub">Buses: ${escapeHtml(s.lines.slice(0, 6).join(", "))}</span>
-            </div>
-            <span class="sug-tag">Stop</span>
-          </li>`;
-      });
-    }
-
-    if (placeItems.length > 0) {
-      html += `<li class="sug-group-label">Towns, Streets &amp; Places</li>`;
-      placeItems.forEach((p) => {
-        const idx = combined.length;
-        combined.push({ type: "place", place: p });
-        html += `
-          <li class="sug-item" data-idx="${idx}">
-            <div class="sug-main">
-              <span class="sug-title">${escapeHtml(p.title)}</span>
-              <span class="sug-sub">${escapeHtml(p.subtitle)}</span>
-            </div>
-            <span class="sug-tag place-tag">Place</span>
-          </li>`;
-      });
-    }
-
-    if (combined.length === 0) {
-      listEl.innerHTML = `<li class="sug-item"><span class="meta-text">No matching stop, bus, or place</span></li>`;
+      if (nearStops.length) {
+        html += `<li class="sug-group-label">Nearest Bus Stops</li>`;
+        nearStops.forEach(({ stop, distKm }) => {
+          const idx = combinedItems.length;
+          combinedItems.push({ type: "stop", stop });
+          const distLabel = distKm < 1 ? `${Math.round(distKm * 1000)}m` : `${distKm.toFixed(1)}km`;
+          const linesTxt = (stop.lines || []).slice(0, 4).join(", ");
+          html += `
+            <li class="sug-item" data-idx="${idx}">
+              <div class="sug-main">
+                <span class="sug-title">${escapeHtml(stop.name)}</span>
+                <span class="sug-sub">${escapeHtml(linesTxt ? `Bus ${linesTxt} · ${distLabel}` : distLabel)}</span>
+              </div>
+              <span class="sug-tag">Stop</span>
+            </li>`;
+        });
+      }
+      listEl.innerHTML = html;
       listEl.classList.remove("hidden");
       return;
     }
 
-    listEl.innerHTML = html;
-    listEl.classList.remove("hidden");
+    // Unified Google-style ranked list: merge Landmarks + Stops + Live OSM/Photon Places
+    const unified = [];
 
-    listEl.querySelectorAll("li.sug-item[data-idx]").forEach((li) => {
-      li.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        const picked = combined[Number(li.dataset.idx)];
-        listEl.classList.add("hidden");
+    const lmHits = searchLandmarks(q);
+    lmHits.forEach((lm) => unified.push(lm));
 
-        if (picked.type === "route") {
-          inspectBusLineOnHome(picked.route);
-          return;
-        }
-
-        if (picked.type === "stop") {
-          inputEl.value = picked.stop.name;
-          if (snapNoteEl) snapNoteEl.classList.add("hidden");
-          updateClearBtn();
-          onPick(picked.stop);
-        } else {
-          const nearest = findNearestStop(picked.place.lat, picked.place.lng);
-          inputEl.value = picked.place.title;
-          if (snapNoteEl && nearest) {
-            snapNoteEl.textContent = `Checking buses around ${picked.place.title} (nearest: ${nearest.stop.name})`;
-            snapNoteEl.classList.remove("hidden");
-          }
-          updateClearBtn();
-          onPick({
-            name: picked.place.title,
-            lat: picked.place.lat,
-            lng: picked.place.lng,
-            isLocation: true,
-            isPlaceCentroid: picked.place.isPlaceCentroid,
-            stopIds: nearest ? nearest.stop.stopIds : [],
-            lines: nearest ? nearest.stop.lines : []
-          });
-        }
+    const stopHits = searchLocalStopsScored(q);
+    stopHits.forEach(({ stop, score, distKm }) => {
+      const linesTxt = (stop.lines || []).slice(0, 5).join(", ");
+      const distTxt = distKm < 1 ? `${Math.round(distKm * 1000)}m` : `${distKm.toFixed(1)}km`;
+      unified.push({
+        type: "stop",
+        stop,
+        title: stop.name,
+        subtitle: linesTxt ? `Bus ${linesTxt} · ${distTxt}` : distTxt,
+        lat: stop.lat,
+        lng: stop.lng,
+        score
       });
     });
+
+    lastPlaceItems.forEach((pl) => {
+      unified.push({
+        type: "place",
+        place: pl,
+        title: pl.title,
+        subtitle: pl.subtitle,
+        lat: pl.lat,
+        lng: pl.lng,
+        score: scoreExternalPlace(pl, q)
+      });
+    });
+
+    if (allowBusLinePick) {
+      const busHits = searchMatchingBusLines(q);
+      busHits.forEach(({ route, score, isExactNum }) => {
+        // Exact bus numbers (e.g. "12", "23", "30/2") rise to top; route names sit naturally in list
+        const busScore = isExactNum ? 240 : Math.min(115, score);
+        unified.push({
+          type: "route",
+          route,
+          title: `Bus ${route.shortName} · ${route.displayName}`,
+          subtitle: "View full route & stops on map",
+          lat: null,
+          lng: null,
+          score: busScore
+        });
+      });
+    }
+
+    unified.sort((a, b) => b.score - a.score);
+
+    // Deduplicate nearby near-identical entries (e.g. Landmark Piazza Dante vs Photon Piazza Dante)
+    const deduped = [];
+    for (const item of unified) {
+      if (deduped.length >= 7) break;
+      if (item.lat != null && item.lng != null) {
+        const iNorm = normSearchText(item.title);
+        const isDup = deduped.some((kept) => {
+          if (kept.lat == null || kept.lng == null) return false;
+          const d = getDistanceMeters(kept.lat, kept.lng, item.lat, item.lng);
+          const kNorm = normSearchText(kept.title);
+          return d < 160 && (kNorm === iNorm || kNorm.includes(iNorm) || iNorm.includes(kNorm));
+        });
+        if (isDup) continue;
+      }
+      deduped.push(item);
+    }
+
+    if (deduped.length === 0) {
+      listEl.innerHTML = `<li class="sug-empty">No matching places or stops found</li>`;
+      listEl.classList.remove("hidden");
+      return;
+    }
+
+    let html = "";
+    deduped.forEach((item) => {
+      const idx = combinedItems.length;
+      combinedItems.push(item);
+      const tagClass =
+        item.type === "landmark"
+          ? "sug-tag landmark-tag"
+          : item.type === "place" || item.type === "route"
+            ? "sug-tag place-tag"
+            : "sug-tag";
+      const tagText =
+        item.type === "landmark"
+          ? "Place"
+          : item.type === "place"
+            ? "Map"
+            : item.type === "route"
+              ? "Bus"
+              : "Stop";
+      html += `
+        <li class="sug-item" data-idx="${idx}">
+          <div class="sug-main">
+            <span class="sug-title">${escapeHtml(item.title)}</span>
+            <span class="sug-sub">${escapeHtml(item.subtitle)}</span>
+          </div>
+          <span class="${tagClass}">${tagText}</span>
+        </li>`;
+    });
+
+    listEl.innerHTML = html;
+    listEl.classList.remove("hidden");
   };
 
-  const handleQuery = () => {
+  const triggerSearch = () => {
     updateClearBtn();
-    const q = inputEl.value.trim();
-    localItems = searchLocalStops(q);
-    lineItems = allowBusLinePick ? searchMatchingBusLines(q) : [];
-    placeItems = [];
-    renderDropdown();
+    const val = inputEl.value.trim();
+    lastPlaceItems = [];
 
+    if (!val) {
+      if (controller) controller.abort();
+      clearTimeout(debounceId);
+      if (snapNoteEl) snapNoteEl.classList.add("hidden");
+      onPick(null);
+      renderDropdown("");
+      return;
+    }
+
+    // Instant 0ms render for Landmarks + Stops + Bus Lines
+    renderDropdown(val);
+
+    // Fetch live Photon + Nominatim results in parallel and smoothly re-rank
     clearTimeout(debounceId);
-    if (controller) controller.abort();
-
-    if (q.length < 3) return;
-
+    if (val.length < 2) return;
     debounceId = setTimeout(async () => {
+      if (controller) controller.abort();
       controller = new AbortController();
       try {
-        placeItems = await searchPhotonPlaces(q, controller.signal);
-        if (document.activeElement === inputEl) renderDropdown();
+        const places = await searchPhotonPlaces(val, controller.signal);
+        if (inputEl.value.trim() !== val) return;
+        lastPlaceItems = places;
+        renderDropdown(val);
       } catch {
-        // Ignore aborted requests
+        // aborted or offline
       }
-    }, 240);
+    }, 180);
   };
 
-  inputEl.addEventListener("input", handleQuery);
-  inputEl.addEventListener("focus", handleQuery);
+  inputEl.addEventListener("input", triggerSearch);
+  inputEl.addEventListener("focus", () => {
+    renderDropdown(inputEl.value);
+  });
 
-  if (clearBtnEl) {
-    clearBtnEl.addEventListener("click", () => {
-      inputEl.value = "";
-      if (snapNoteEl) snapNoteEl.classList.add("hidden");
-      updateClearBtn();
-      onPick(null);
-      inputEl.focus();
-    });
-  }
+  inputEl.addEventListener("keydown", (e) => {
+    if (listEl.classList.contains("hidden") || combinedItems.length === 0) return;
+    const rows = listEl.querySelectorAll(".sug-item");
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % combinedItems.length;
+      rows.forEach((r, i) => r.classList.toggle("is-active", i === activeIdx));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + combinedItems.length) % combinedItems.length;
+      rows.forEach((r, i) => r.classList.toggle("is-active", i === activeIdx));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const pick = combinedItems[activeIdx >= 0 ? activeIdx : 0];
+      if (pick) selectItem(pick);
+    } else if (e.key === "Escape") {
+      listEl.classList.add("hidden");
+    }
+  });
+
+  // Use mousedown/pointerdown so selection fires cleanly before input blur on desktop & iOS
+  listEl.addEventListener("mousedown", (e) => {
+    const li = e.target.closest(".sug-item");
+    if (!li) return;
+    e.preventDefault();
+    const idx = Number(li.dataset.idx);
+    if (Number.isInteger(idx) && combinedItems[idx]) selectItem(combinedItems[idx]);
+  });
 
   document.addEventListener("click", (e) => {
     if (!inputEl.contains(e.target) && !listEl.contains(e.target)) {
       listEl.classList.add("hidden");
     }
   });
+
+  if (clearBtnEl) {
+    clearBtnEl.addEventListener("click", () => {
+      inputEl.value = "";
+      updateClearBtn();
+      if (snapNoteEl) snapNoteEl.classList.add("hidden");
+      listEl.classList.add("hidden");
+      onPick(null);
+      inputEl.focus();
+    });
+  }
 }
 
 const fromInput = document.getElementById("from-input");

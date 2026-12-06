@@ -2263,3 +2263,22 @@ html, body {
 .hud-ride-status.is-locked .live-ride-dot {
   display: none;
 }
+
+
+/* ==================== UNIFIED SMART SEARCH ==================== */
+.sug-tag.landmark-tag {
+  background: rgba(10, 132, 255, 0.16);
+  color: #0a84ff;
+  font-weight: 600;
+}
+
+.sug-item.is-active {
+  background: rgba(10, 132, 255, 0.12);
+}
+
+.sug-empty {
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--text-secondary, #8e8e93);
+  list-style: none;
+}
