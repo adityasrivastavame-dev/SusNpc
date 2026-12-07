@@ -175,6 +175,16 @@
           </div>
         </div>
 
+        <div id="hud-ride-bar" class="hud-ride-bar">
+          <div id="hud-ride-status" class="hud-ride-status hidden">
+            <span class="live-ride-dot"></span>
+            <span id="hud-ride-status-text">Tracking your ride...</span>
+          </div>
+          <button id="hud-ride-btn" class="btn btn-primary squircle-sm hud-ride-btn" type="button">
+            Start ride
+          </button>
+        </div>
+
         <details class="stops-drawer">
           <summary>View all stops on this ride</summary>
           <ol id="hud-stop-list" class="stop-timeline"></ol>
@@ -419,7 +429,7 @@
             </svg>
           </button>
         </div>
-        <input id="found-stop-search" class="compact-input squircle-sm" type="text" placeholder="Or search any stop or street..." autocomplete="off" />
+        <input id="found-stop-search" class="compact-input squircle-sm" type="text" placeholder="Search stop, landmark, or area (e.g. Comune, Uni, Dante)..." autocomplete="off" />
         <ul id="found-stop-suggestions" class="suggestions hidden"></ul>
       </div>
 
@@ -466,5 +476,9 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="js/app.js"></script>
+  <script>
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+  </script>
+  <script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>

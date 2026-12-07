@@ -1,4 +1,4 @@
-const CACHE_NAME = "susnpc-v10";
+const CACHE_NAME = "susnpc-v11";
 const CORE_ASSETS = [
   "./",
   "./index.html",
