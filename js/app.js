@@ -83,7 +83,7 @@ let shapesById = {};
 let roadSegments = {};
 let roadSegmentsLoaded = false;
 
-const shapesPromise = fetch("data/imperia-shapes.json?v=3")
+const shapesPromise = fetch("data/imperia-shapes.json?v=4")
   .then((res) => (res.ok ? res.json() : {}))
   .then((data) => {
     if (data && data.v === 2 && data.segments) {
@@ -159,7 +159,7 @@ async function fetchMissingPairLiveOSRM(a, b) {
     "https://routing.openstreetmap.de/routed-car/route/v1/driving",
     "https://router.project-osrm.org/route/v1/driving"
   ];
-  const path = `/${a.lng.toFixed(6)},${a.lat.toFixed(6)};${b.lng.toFixed(6)},${b.lat.toFixed(6)}?overview=full&geometries=geojson`;
+  const path = `/${a.lng.toFixed(6)},${a.lat.toFixed(6)};${b.lng.toFixed(6)},${b.lat.toFixed(6)}?overview=full&geometries=geojson&continue_straight=true`;
   for (const base of servers) {
     try {
       const res = await fetch(base + path);

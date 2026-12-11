@@ -205,7 +205,7 @@ export class MapController {
       color: routeColor,
       weight: 3,
       opacity: 0.2,
-      smoothFactor: 0.8
+      smoothFactor: 0.35
     }).addTo(this.routeLayer);
 
     const activeLine = L.polyline(animate ? [latLngs[0]] : latLngs, {
@@ -215,7 +215,7 @@ export class MapController {
       opacity: 0.95,
       lineCap: "round",
       lineJoin: "round",
-      smoothFactor: 0.8
+      smoothFactor: 0.35
     }).addTo(this.routeLayer);
 
     const stepStride = orderedStops.length > 25 ? 2 : 1;
