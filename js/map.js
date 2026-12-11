@@ -117,6 +117,10 @@ export class MapController {
   }
 
   setUserLocation(lat, lng, center = false) {
+    if (this._rideNavActive) {
+      if (arguments[2]) this.focusRideNavigation();
+      return;
+    }
     if (!this.map) return;
     this.userLatLng = [lat, lng];
     if (this.userMarker) {
@@ -282,6 +286,7 @@ export class MapController {
   }
 
   clearRoute() {
+    this.clearRideNavigation();
     this.stopAnimation();
     this.lastRouteBounds = null;
     if (this.routeLayer) this.routeLayer.clearLayers();
@@ -322,4 +327,331 @@ export class MapController {
         .addTo(this.pingsLayer);
     });
   }
+
+  // ==================== LIVE RIDE NAVIGATION (MAP) ====================
+  _ensureRideNavLayer() {
+    if (!this.map) return null;
+    if (!this.rideNavLayer) {
+      this.rideNavLayer = L.layerGroup().addTo(this.map);
+    }
+    return this.rideNavLayer;
+  }
+
+  _setStaticUserMarkerVisible(visible) {
+    if (!this.map) return;
+    const candidates = [this.userMarker, this.userDot, this.userLocationMarker, this.userLayer];
+    for (const layer of candidates) {
+      if (!layer) continue;
+      if (typeof layer.setStyle === "function") {
+        layer.setStyle({ opacity: visible ? 1 : 0, fillOpacity: visible ? 1 : 0 });
+      } else if (typeof layer.setOpacity === "function") {
+        layer.setOpacity(visible ? 1 : 0);
+      } else if (typeof layer.eachLayer === "function") {
+        layer.eachLayer((child) => {
+          if (typeof child.setStyle === "function") {
+            child.setStyle({ opacity: visible ? 1 : 0, fillOpacity: visible ? 1 : 0 });
+          } else if (typeof child.setOpacity === "function") {
+            child.setOpacity(visible ? 1 : 0);
+          }
+        });
+      }
+    }
+  }
+
+  _bearingDeg(lat1, lng1, lat2, lng2) {
+    const r = Math.PI / 180;
+    const p1 = lat1 * r;
+    const p2 = lat2 * r;
+    const dl = (lng2 - lng1) * r;
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  }
+
+  _unwrapNavAngle(prevAngle, targetAngle) {
+    if (prevAngle === null || prevAngle === undefined || !Number.isFinite(prevAngle)) {
+      return targetAngle;
+    }
+    const diff = ((((targetAngle - prevAngle) % 360) + 540) % 360) - 180;
+    return prevAngle + diff;
+  }
+
+  _distM(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const r = Math.PI / 180;
+    const dLat = (lat2 - lat1) * r;
+    const dLng = (lng2 - lng1) * r;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  _projectOntoPath(lat, lng, coords, lastSegIdx) {
+    const n = coords.length;
+    const cosLat = Math.cos((lat * Math.PI) / 180);
+
+    const projectSeg = (i) => {
+      const a = coords[i];
+      const b = coords[i + 1];
+      const ax = (a[1] - lng) * cosLat;
+      const ay = a[0] - lat;
+      const bx = (b[1] - lng) * cosLat;
+      const by = b[0] - lat;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      let t = lenSq > 1e-14 ? -(ax * dx + ay * dy) / lenSq : 0;
+      t = Math.max(0, Math.min(1, t));
+      const snapLat = a[0] + t * (b[0] - a[0]);
+      const snapLng = a[1] + t * (b[1] - a[1]);
+      const px = ax + t * dx;
+      const py = ay + t * dy;
+      const distM = Math.hypot(px, py) * 111320;
+      return { segIdx: i, t, snapLat, snapLng, distM };
+    };
+
+    const hasPrev = Number.isInteger(lastSegIdx) && lastSegIdx >= 0 && lastSegIdx < n - 1;
+    const winStart = hasPrev ? Math.max(0, lastSegIdx - 2) : 0;
+    const winEnd = hasPrev ? Math.min(n - 2, lastSegIdx + 65) : n - 2;
+
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = winStart; i <= winEnd; i++) {
+      const res = projectSeg(i);
+      const backPenalty = hasPrev && i < lastSegIdx ? 28 : 0;
+      const score = res.distM + backPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = res;
+      }
+    }
+
+    // Global recovery only if rider jumped far ahead (e.g. exiting a tunnel)
+    if (hasPrev && (!best || best.distM > 140)) {
+      let globalBest = null;
+      for (let i = 0; i <= n - 2; i++) {
+        const res = projectSeg(i);
+        if (!globalBest || res.distM < globalBest.distM) globalBest = res;
+      }
+      if (globalBest && (!best || globalBest.distM + 40 < best.distM)) {
+        best = globalBest;
+      }
+    }
+
+    return best || { segIdx: 0, t: 0, snapLat: coords[0][0], snapLng: coords[0][1], distM: 0 };
+  }
+
+  _escapeNavText(str) {
+    return String(str || "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  updateRideNavigation(opts = {}) {
+    if (!this.map) return;
+    const {
+      lat,
+      lng,
+      heading = null,
+      speed = null,
+      busShortName = "",
+      shapeCoords = null,
+      orderedStops = [],
+      dangerStopIds = new Set(),
+      currentStopIdx = 0,
+      followGps = true,
+      zoomIn = false
+    } = opts;
+
+    if (typeof lat !== "number" || typeof lng !== "number") return;
+    const navLayer = this._ensureRideNavLayer();
+    if (!navLayer) return;
+
+    const coords =
+      Array.isArray(shapeCoords) && shapeCoords.length >= 2
+        ? shapeCoords
+        : orderedStops.map((s) => [s.lat, s.lng]);
+    if (coords.length < 2) return;
+
+    const isDark = this.darkQuery?.matches;
+    const routeColor = isDark ? "#0a84ff" : "#007aff";
+
+    // Entering live navigation mode: remove full static blue line and hide static blue dot
+    if (!this._rideNavActive) {
+      this._rideNavActive = true;
+      this.stopAnimation?.();
+      this.routeLayer?.clearLayers();
+      this._setStaticUserMarkerVisible(false);
+      this._navSegIdx = null;
+      this._navLastAngle = null;
+      this._navPrevRawPos = null;
+      this._navStopsSig = "";
+    }
+
+    // 1. Project GPS onto the road polyline monotonically so the blue line shortens as you advance
+    const proj = this._projectOntoPath(lat, lng, coords, this._navSegIdx);
+    const isSnapped = proj.distM <= 85;
+    if (proj.distM <= 160 || this._navSegIdx === null) {
+      this._navSegIdx = proj.segIdx;
+    }
+
+    const arrowLat = isSnapped ? proj.snapLat : lat;
+    const arrowLng = isSnapped ? proj.snapLng : lng;
+
+    // 2. Remaining blue route strictly ahead of the arrow (traveled portion disappears behind you)
+    const remaining = [[proj.snapLat, proj.snapLng]];
+    for (let i = proj.segIdx + 1; i < coords.length; i++) {
+      remaining.push(coords[i]);
+    }
+    if (remaining.length < 2) {
+      remaining.push(coords[coords.length - 1]);
+    }
+
+    if (!this._navRemainingLine) {
+      this._navRemainingLine = L.polyline(remaining, {
+        renderer: this.canvasRenderer,
+        color: routeColor,
+        weight: 5,
+        opacity: 0.96,
+        lineCap: "round",
+        lineJoin: "round",
+        smoothFactor: 0.35
+      }).addTo(navLayer);
+    } else {
+      this._navRemainingLine.setLatLngs(remaining);
+      this._navRemainingLine.setStyle({ color: routeColor });
+    }
+
+    // 3. Draw only upcoming stops (passed stops clear cleanly behind you)
+    const dangerSig = Array.from(dangerStopIds || []).sort().join(",");
+    const stopsSig = `${currentStopIdx}|${orderedStops.length}|${dangerSig}|${isDark ? 1 : 0}`;
+    if (stopsSig !== this._navStopsSig) {
+      this._navStopsSig = stopsSig;
+      if (!this._navStopsLayer) {
+        this._navStopsLayer = L.layerGroup().addTo(navLayer);
+      } else {
+        this._navStopsLayer.clearLayers();
+      }
+      orderedStops.forEach((stop, idx) => {
+        if (idx < currentStopIdx) return;
+        const isDanger = dangerStopIds?.has(stop.id);
+        const isDest = idx === orderedStops.length - 1;
+        L.circleMarker([stop.lat, stop.lng], {
+          renderer: this.canvasRenderer,
+          radius: isDanger ? 7 : isDest ? 6.5 : 3.5,
+          color: isDanger ? "#c62828" : routeColor,
+          weight: 2,
+          fillColor: isDanger ? "#c62828" : "#ffffff",
+          fillOpacity: 1
+        })
+          .bindPopup(`<strong>${this._escapeNavText(stop.name)}</strong>${isDanger ? "<br>Active alert reported here" : ""}`)
+          .addTo(this._navStopsLayer);
+      });
+    }
+
+    // 4. Compute smooth directional heading (road lookahead ~28m when on-route; GPS/motion bearing if off-route)
+    let targetBearing = null;
+    if (isSnapped && remaining.length >= 2) {
+      let acc = 0;
+      let lookPt = remaining[remaining.length - 1];
+      for (let i = 1; i < remaining.length; i++) {
+        acc += this._distM(remaining[i - 1][0], remaining[i - 1][1], remaining[i][0], remaining[i][1]);
+        if (acc >= 28) {
+          lookPt = remaining[i];
+          break;
+        }
+      }
+      if (this._distM(remaining[0][0], remaining[0][1], lookPt[0], lookPt[1]) >= 2) {
+        targetBearing = this._bearingDeg(remaining[0][0], remaining[0][1], lookPt[0], lookPt[1]);
+      }
+    }
+    if (targetBearing === null && typeof heading === "number" && Number.isFinite(heading) && (speed === null || speed > 1.0)) {
+      targetBearing = heading;
+    }
+    if (targetBearing === null && this._navPrevRawPos) {
+      const moved = this._distM(this._navPrevRawPos.lat, this._navPrevRawPos.lng, lat, lng);
+      if (moved >= 5) {
+        targetBearing = this._bearingDeg(this._navPrevRawPos.lat, this._navPrevRawPos.lng, lat, lng);
+      }
+    }
+    if (targetBearing === null) {
+      targetBearing = this._navLastAngle !== null ? this._navLastAngle : 0;
+    }
+    this._navPrevRawPos = { lat, lng };
+    const smoothAngle = this._unwrapNavAngle(this._navLastAngle, targetBearing);
+    this._navLastAngle = smoothAngle;
+
+    // 5. Create or smoothly update the Google-Maps-style navigation arrow + Bus badge
+    const busLabel = busShortName ? `Bus ${busShortName}` : "Live";
+    if (!this._navArrowMarker) {
+      const html = `
+        <div class="ride-nav-wrap">
+          <div class="ride-nav-bus-pill">${this._escapeNavText(busLabel)}</div>
+          <div class="ride-nav-pulse"></div>
+          <div class="ride-nav-puck">
+            <div class="ride-nav-arrow-rotator" style="transform: rotate(${smoothAngle.toFixed(1)}deg);">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M12 2.2L4.8 20.2L12 16.2L19.2 20.2L12 2.2Z" fill="${routeColor}" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      `;
+      const icon = L.divIcon({
+        className: "ride-nav-icon",
+        html,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22]
+      });
+      this._navArrowMarker = L.marker([arrowLat, arrowLng], {
+        icon,
+        interactive: false,
+        zIndexOffset: 1000
+      }).addTo(navLayer);
+    } else {
+      this._navArrowMarker.setLatLng([arrowLat, arrowLng]);
+      const el = this._navArrowMarker.getElement();
+      if (el) {
+        const rot = el.querySelector(".ride-nav-arrow-rotator");
+        if (rot) rot.style.transform = `rotate(${smoothAngle.toFixed(1)}deg)`;
+        const pill = el.querySelector(".ride-nav-bus-pill");
+        if (pill && pill.textContent !== busLabel) pill.textContent = busLabel;
+      }
+    }
+
+    // 6. Follow camera smoothly along the route
+    if (followGps) {
+      if (zoomIn) {
+        const targetZoom = Math.max(this.map.getZoom(), 16.5);
+        this.map.setView([arrowLat, arrowLng], targetZoom, { animate: true, duration: 0.55 });
+      } else {
+        this.map.panTo([arrowLat, arrowLng], { animate: true, duration: 0.45 });
+      }
+    }
+  }
+
+  focusRideNavigation() {
+    if (!this.map || !this._navArrowMarker) return;
+    const pos = this._navArrowMarker.getLatLng();
+    const targetZoom = Math.max(this.map.getZoom(), 16.5);
+    this.map.setView(pos, targetZoom, { animate: true, duration: 0.45 });
+  }
+
+  clearRideNavigation() {
+    this._rideNavActive = false;
+    this._navRemainingLine = null;
+    this._navStopsLayer = null;
+    this._navArrowMarker = null;
+    this._navSegIdx = null;
+    this._navLastAngle = null;
+    this._navPrevRawPos = null;
+    this._navStopsSig = "";
+    if (this.rideNavLayer) {
+      this.rideNavLayer.clearLayers();
+    }
+    this._setStaticUserMarkerVisible(true);
+  }
+  // ==================== END LIVE RIDE NAVIGATION (MAP) ====================
+
 }

@@ -100,7 +100,7 @@ const shapesPromise = fetch("data/imperia-shapes.json?v=4")
       route._roadSnapped = built.missingPairs.length === 0;
       if (surface === "home" && state.activeTab === "home" && state.previewRoute === route) {
         previewRouteOnHomeMap(route);
-      } else if (surface === "maps" && state.activeTab === "maps" && state.activeRoute === route) {
+      } else if (surface === "maps" && state.activeTab === "maps" && state.activeRoute === route && !state.liveRide?.active) {
         renderRouteOnFullMap(route, true);
       }
     };
@@ -2206,12 +2206,21 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
     if (built.coords) route.shapeCoords = built.coords;
     if (built.missingPairs.length === 0 && roadSegmentsLoaded) route._roadSnapped = true;
   }
-  if (redrawRoute) {
+  const isSameLiveRide = !!(state.liveRide?.active && state.liveRide.routeShort === route.shortName);
+  if (redrawRoute && !isSameLiveRide) {
+    mapCtrl.clearRideNavigation?.();
     mapCtrl.renderRoute(stops, dangerStopIds, {
       animate: true,
       walkFrom: route.walkOrigin || null,
       shapeCoords: route.shapeCoords
     });
+  } else if (isSameLiveRide && state.userCoords) {
+    updateLiveRideFromCoords(
+      state.userCoords.lat,
+      state.userCoords.lng,
+      state.liveRide.lastHeading ?? null,
+      state.liveRide.lastSpeed ?? null
+    );
   }
   ensureRoadSnappedRoute(route, "maps");
   mapCtrl.renderPings(getActivePings());
@@ -3177,7 +3186,10 @@ state.liveRide = {
   currentStopIdx: 0,
   warnedDangerIds: new Set(),
   arrivedNotified: false,
-  hasLiveFix: false
+  hasLiveFix: false,
+  hasZoomedIn: false,
+  lastHeading: null,
+  lastSpeed: null
 };
 
 const hudRideBtn = document.getElementById("hud-ride-btn");
@@ -3272,14 +3284,15 @@ function refreshRideProximityCheck() {
   );
 }
 
-function updateLiveRideFromCoords(lat, lng) {
+function updateLiveRideFromCoords(lat, lng, heading = null, speed = null) {
   const route = state.activeRoute;
   if (!state.liveRide.active || !route || !route.orderedStops?.length) return;
 
   const stops = route.orderedStops;
   state.userCoords = { lat, lng };
   state.liveRide.hasLiveFix = true;
-  mapCtrl.setUserLocation(lat, lng, state.liveRide.followGps);
+  if (typeof heading === "number" && Number.isFinite(heading)) state.liveRide.lastHeading = heading;
+  if (typeof speed === "number" && Number.isFinite(speed)) state.liveRide.lastSpeed = speed;
 
   // Find nearest stop along this route, preferring forward progression
   let bestIdx = state.liveRide.currentStopIdx;
@@ -3303,6 +3316,24 @@ function updateLiveRideFromCoords(lat, lng) {
   const distToDest = Math.round(getDistanceMeters(lat, lng, destStop.lat, destStop.lng));
   const stopsLeft = Math.max(0, stops.length - 1 - bestIdx);
   const atCurrStop = distToCurr <= RIDE_STOP_HERE_M;
+  const dangerStopIds = getDangerStopIdsForRoute(route);
+
+  // Update Google-Maps-style directional arrow + bus badge + receding blue road line
+  const shouldZoomIn = !state.liveRide.hasZoomedIn;
+  state.liveRide.hasZoomedIn = true;
+  mapCtrl.updateRideNavigation({
+    lat,
+    lng,
+    heading: state.liveRide.lastHeading,
+    speed: state.liveRide.lastSpeed,
+    busShortName: route.shortName,
+    shapeCoords: route.shapeCoords || stops.map((s) => [s.lat, s.lng]),
+    orderedStops: stops,
+    dangerStopIds,
+    currentStopIdx: bestIdx,
+    followGps: state.liveRide.followGps,
+    zoomIn: shouldZoomIn
+  });
 
   document.getElementById("hud-board-label").textContent = atCurrStop ? "Current stop" : "Nearest stop";
   document.getElementById("hud-current-stop").textContent = currStop.name;
@@ -3318,10 +3349,9 @@ function updateLiveRideFromCoords(lat, lng) {
     }
   } else {
     const stopWord = stopsLeft === 1 ? "stop" : "stops";
-    hudRideStatusText.textContent = `Live · ${stopsLeft} ${stopWord} left · ${formatMetersShort(distToDest)} to ${destStop.name}`;
+    hudRideStatusText.textContent = `On Bus ${route.shortName} · ${stopsLeft} ${stopWord} left · ${formatMetersShort(distToDest)} to ${destStop.name}`;
   }
 
-  const dangerStopIds = getDangerStopIdsForRoute(route);
   const stopListEl = document.getElementById("hud-stop-list");
   if (stopListEl) {
     stopListEl.innerHTML = stops
@@ -3369,10 +3399,15 @@ function attachRideWatcher(highAccuracy = true) {
     state.liveRide.watchId = null;
   }
   state.liveRide.watchId = navigator.geolocation.watchPosition(
-    (pos) => updateLiveRideFromCoords(pos.coords.latitude, pos.coords.longitude),
+    (pos) =>
+      updateLiveRideFromCoords(
+        pos.coords.latitude,
+        pos.coords.longitude,
+        pos.coords.heading,
+        pos.coords.speed
+      ),
     (err) => {
       if (highAccuracy && err?.code === 3) {
-        // High-accuracy GPS timed out indoors -> fall back cleanly to standard location
         attachRideWatcher(false);
         return;
       }
@@ -3382,7 +3417,7 @@ function attachRideWatcher(highAccuracy = true) {
     },
     {
       enableHighAccuracy: highAccuracy,
-      maximumAge: highAccuracy ? 5000 : 12000,
+      maximumAge: highAccuracy ? 3000 : 10000,
       timeout: highAccuracy ? 12000 : 20000
     }
   );
@@ -3403,10 +3438,13 @@ function beginVerifiedLiveRide(coords) {
   state.liveRide.warnedDangerIds = new Set();
   state.liveRide.arrivedNotified = false;
   state.liveRide.hasLiveFix = false;
+  state.liveRide.hasZoomedIn = false;
+  state.liveRide.lastHeading = null;
+  state.liveRide.lastSpeed = null;
   syncLiveRideUI();
-  updateLiveRideFromCoords(coords.lat, coords.lng);
+  updateLiveRideFromCoords(coords.lat, coords.lng, coords.heading ?? null, coords.speed ?? null);
   attachRideWatcher(true);
-  showToast(`Tracking Bus ${state.activeRoute.shortName} live`);
+  showToast(`Navigating on Bus ${state.activeRoute.shortName}`);
 }
 
 function startLiveRide() {
@@ -3416,15 +3454,18 @@ function startLiveRide() {
     return;
   }
 
-  // Always verify current distance before permitting ride start
   hudRideBtn.disabled = true;
   hudRideBtn.textContent = "Checking your distance...";
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       state.userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, false);
-      beginVerifiedLiveRide(state.userCoords);
+      beginVerifiedLiveRide({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        heading: pos.coords.heading,
+        speed: pos.coords.speed
+      });
     },
     () => {
       if (state.userCoords) {
@@ -3447,9 +3488,11 @@ function stopLiveRide(notify = true) {
   state.liveRide.active = false;
   state.liveRide.routeShort = null;
   state.liveRide.hasLiveFix = false;
+  state.liveRide.hasZoomedIn = false;
+  mapCtrl.clearRideNavigation?.();
   syncLiveRideUI();
   if (wasActive && state.activeRoute) {
-    renderRouteOnFullMap(state.activeRoute, false);
+    renderRouteOnFullMap(state.activeRoute, true);
     if (notify) showToast("Ride tracking ended");
   }
 }
@@ -3467,6 +3510,10 @@ if (mapCtrl?.map) {
   });
 }
 document.getElementById("map-locate-btn")?.addEventListener("click", () => {
-  if (state.liveRide.active) state.liveRide.followGps = true;
+  if (state.liveRide.active) {
+    state.liveRide.followGps = true;
+    mapCtrl.focusRideNavigation?.();
+    return;
+  }
   setTimeout(syncLiveRideUI, 800);
 });
