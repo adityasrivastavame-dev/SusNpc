@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>SusNpc</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>SusNpc · Imperia buses</title>
   <link rel="icon" type="image/png" href="assets/icons/favicon.png?v=2" />
   <link rel="shortcut icon" type="image/png" href="assets/icons/favicon.png?v=2" />
   <link rel="apple-touch-icon" href="assets/icons/favicon.png?v=2" />
@@ -15,34 +15,59 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SusNpc" />
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
-
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" media="print" onload="this.media='all'" />
 </head>
 <body>
   <div class="app-shell" data-base-tab="home" data-overlay-tab="none">
-    <!-- ==================== SINGLE SHARED LIVE MAP ==================== -->
-    <div id="shared-map-stage" class="shared-map-stage" aria-label="Imperia live map">
-      <div id="map" class="shared-map-canvas"></div>
-    </div>
-
-    <!-- Depth Dimmer for Community / Account Overlays -->
-    <div id="layer-dimmer" class="layer-dimmer" aria-hidden="true"></div>
-
-    <!-- ==================== PERSISTENT TOP BAR ==================== -->
     <header class="global-topbar">
-      <div class="brand-logo-wrap">
-        <img id="app-logo" class="brand-logo" alt="SusNpc" />
-        <span id="logo-fallback" class="logo-placeholder hidden">SusNpc</span>
-      </div>
+      <div class="wrap bar">
+        <button id="brand" aria-label="SusNpc home"><img alt="SusNpc" src="assets/icons/wordmark.png"></button>
+        <nav class="bottom-nav" aria-label="Primary navigation">
+        <button class="nav-item active" data-tab="home" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20h14V9.5"></path>
+          </svg>
+          <span>Home</span>
+        </button>
 
-      <div class="topbar-right">
-        <button id="live-status-pill" class="alert-mini-btn glass-pill" type="button" title="Active alerts">
+        <button class="nav-item" data-tab="maps" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"></polygon>
+            <line x1="9" y1="3" x2="9" y2="18"></line>
+            <line x1="15" y1="6" x2="15" y2="21"></line>
+          </svg>
+          <span>Map</span>
+        </button>
+
+        <button id="global-found-btn" class="dock-found-btn" type="button">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5m0 3h.01M10 4 2 18q-1 2 2 2h16q3 0 2-2L14 4q-2-3-4 0z"/></svg>
+          <span>Found him</span>
+        </button>
+
+        <button id="dock-buses-btn" class="nav-item" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="14" rx="3"></rect>
+            <path d="M4 11h16"></path>
+            <path d="M7 18v2M17 18v2"></path>
+            <circle cx="8" cy="14.5" r="0.8" fill="currentColor"></circle>
+            <circle cx="16" cy="14.5" r="0.8" fill="currentColor"></circle>
+          </svg>
+          <span>Buses</span>
+        </button>
+
+        <button class="nav-item" data-tab="community" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+          </svg>
+          <span>Community</span>
+        </button>
+      </nav>
+        <div class="topbar-right">
+        <button id="light" title="Toggle night palette" aria-label="Night palette" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg></button> <button id="live-status-pill" class="alert-mini-btn glass-pill" type="button" title="Active alerts">
           <span class="status-dot"></span>
-          <span id="live-status-text">Clear</span>
+          <span id="live-status-text">Alerts</span>
         </button>
 
         <button id="top-account-btn" class="account-top-btn glass-pill" type="button" aria-label="Open Account">
@@ -54,88 +79,69 @@
           </span>
         </button>
       </div>
+    </div>
     </header>
 
-    <!-- ==================== HOME LAYER (SHEET DRAGS DOWN TO REVEAL FULL MAP) ==================== -->
-    <section id="view-home" class="view view-home active" aria-label="Home">
-      <div class="home-map-window">
-        <button id="expand-map-btn" class="hero-expand-btn glass-pill" type="button" aria-label="Expand map">
-          <span id="home-map-label">Full map</span>
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <polyline points="9 21 3 21 3 15"></polyline>
-            <line x1="21" y1="3" x2="14" y2="10"></line>
-            <line x1="3" y1="21" x2="10" y2="14"></line>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Unified Physical Sheet: Blurred Map Edge + Planner + Buses -->
-      <div id="home-sheet-wrap" class="home-sheet-wrap">
-        <div class="map-edge-blend" aria-hidden="true"></div>
-
-        <div id="home-scroll-pane" class="home-scroll-pane">
-        <div class="home-body">
-          <div class="card squircle planner-card glass-planner">
-            <div class="planner-row">
-              <div class="route-rail" aria-hidden="true">
-                <span class="rail-dot"></span>
-                <span class="rail-line"></span>
-                <span class="rail-square"></span>
+    <main id="view-home" aria-label="Trip planner">
+      <div class="hero">
+        <div class="coast">
+          <canvas id="riviera" aria-hidden="true"></canvas>
+          <button id="drive" title="Take a spin!" aria-label="Animate the seaside bus"></button>
+        </div>
+        <div class="wrap hero-inner">
+          <div class="planner">
+            <div class="place"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0M15 10a3 3 0 1 0-6 0 3 3 0 1 0 6 0"/></svg> Imperia, IT <span></span> <time id="clock"></time></div>
+            <h1>Where to<span>?</span></h1>
+            <div class="fields">
+              <div class="input-group">
+              <label for="from-input">From</label>
+              <div class="input-wrap">
+                <input id="from-input" type="text" placeholder="Choose a starting point" autocomplete="off" spellcheck="false" aria-controls="from-suggestions" />
+                <button id="clear-from-btn" class="clear-x hidden" type="button" aria-label="Clear From">&times;</button>
+                <button id="gps-from-btn" title="Use my current location" aria-label="Use my current location"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 21 3l-8 18-2-8z"/></svg></button>
               </div>
-
-              <div class="planner-inputs">
-                <div class="input-group">
-                  <label for="from-input">From</label>
-                  <div class="input-wrap">
-                    <input id="from-input" type="text" placeholder="Stop, town, or current location" autocomplete="off" />
-                    <button id="clear-from-btn" class="clear-x hidden" type="button" aria-label="Clear from">&times;</button>
-                    <button id="gps-from-btn" class="icon-chip" type="button" title="Use my current location">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
-                      </svg>
-                    </button>
-                  </div>
-                  <p id="from-snap-note" class="snap-note hidden"></p>
-                  <ul id="from-suggestions" class="suggestions hidden"></ul>
-                </div>
-
-                <div class="divider"></div>
-
-                <div class="input-group">
-                  <label for="to-input">Where to?</label>
-                  <div class="input-wrap">
-                    <input id="to-input" type="text" placeholder="University, Sanremo, Andora, stop..." autocomplete="off" />
-                    <button id="clear-to-btn" class="clear-x hidden" type="button" aria-label="Clear destination">&times;</button>
-                    <button id="swap-btn" class="icon-chip" type="button" title="Swap stops">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"></path>
-                      </svg>
-                    </button>
-                  </div>
-                  <p id="to-snap-note" class="snap-note hidden"></p>
-                  <ul id="to-suggestions" class="suggestions hidden"></ul>
-                </div>
+              <p id="from-snap-note" class="snap-note hidden"></p>
+              <ul id="from-suggestions" class="suggestions hidden"></ul>
+            </div>
+              <div class="input-group">
+              <label for="to-input">To</label>
+              <div class="input-wrap">
+                <input id="to-input" type="text" placeholder="Search stops, towns or lines" autocomplete="off" spellcheck="false" aria-controls="to-suggestions" />
+                <button id="clear-to-btn" class="clear-x hidden" type="button" aria-label="Clear To">&times;</button>
+                <button id="swap-btn" title="Swap stops" aria-label="Swap stops"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/></svg></button>
               </div>
+              <p id="to-snap-note" class="snap-note hidden"></p>
+              <ul id="to-suggestions" class="suggestions hidden"></ul>
+            </div>
             </div>
           </div>
-
-          <div id="routes-section" class="routes-section">
-            <div class="section-head">
-              <h2 id="routes-heading">Upcoming buses nearby</h2>
-              <div class="section-head-right">
-                <span id="routes-count" class="meta-text"></span>
-                <button id="open-all-buses-btn" class="link-chip" type="button">All buses</button>
-              </div>
-            </div>
-            <div id="routes-list" class="routes-list"></div>
-          </div>
-        </div>
         </div>
       </div>
-    </section>
-
+      <div class="wrap board">
+        <section id="routes-section" aria-labelledby="routes-heading">
+          <div class="section-head">
+            <h2 id="routes-heading">Departures</h2>
+            <button id="open-all-buses-btn">All buses <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+          </div>
+          <p id="routes-count" class="meta-text" aria-live="polite">Loading timetable…</p>
+          <div id="routes-list"></div>
+        </section>
+        <aside>
+          <button id="expand-map-btn" type="button" aria-label="Open network map">
+            <canvas id="overview" aria-hidden="true"></canvas>
+            <span class="map-link"><span id="home-map-label">Open map</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></span>
+          </button>
+          <div class="shortcuts">
+            <h2>Quick trips</h2>
+            <div id="quick-list"></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+    <div id="shared-map-stage" class="shared-map-stage" aria-label="Imperia live map">
+      <canvas id="network" aria-label="Bus network overview"></canvas>
+      <div id="map" class="shared-map-canvas"></div>
+    </div>
     <!-- ==================== FULL MAPS HUD OVERLAY ==================== -->
     <section id="view-maps" class="view view-maps-overlay" aria-label="Live Map Controls">
       <div class="map-subbar">
@@ -197,8 +203,8 @@
       <div class="sheet-top-spacer"></div>
       <div class="sheet-head">
         <div>
-          <h1 class="page-title">Community</h1>
-          <p class="subtitle">Feature ideas &amp; helpful transit insights</p>
+          <h1 class="page-title">Community<span>.</span></h1>
+          <p class="subtitle">Ideas and travel tips from Imperia riders</p>
         </div>
       </div>
 
@@ -241,7 +247,7 @@
     <section id="view-account" class="view view-sheet view-account" aria-label="Account">
       <div class="sheet-top-spacer"></div>
       <div class="sheet-head">
-        <h1 class="page-title">Account</h1>
+        <h1 class="page-title">Account<span>.</span></h1><button id="account-back-btn" class="text-btn">Back</button>
       </div>
 
       <div class="card squircle account-column">
@@ -314,50 +320,6 @@
       </div>
     </section>
 
-    <!-- ==================== FROSTED GLASS BOTTOM DOCK ==================== -->
-    <div class="bottom-dock-wrap">
-      <nav class="bottom-nav glass-dock" aria-label="Primary navigation">
-        <button class="nav-item active" data-tab="home" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 10.5L12 3l9 7.5"></path>
-            <path d="M5 9.5V20h14V9.5"></path>
-          </svg>
-          <span>Home</span>
-        </button>
-
-        <button class="nav-item" data-tab="maps" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"></polygon>
-            <line x1="9" y1="3" x2="9" y2="18"></line>
-            <line x1="15" y1="6" x2="15" y2="21"></line>
-          </svg>
-          <span>Maps</span>
-        </button>
-
-        <button id="global-found-btn" class="dock-found-btn" type="button">
-          <span class="found-dot"></span>
-          <span>Found him</span>
-        </button>
-
-        <button id="dock-buses-btn" class="nav-item" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="4" y="4" width="16" height="14" rx="3"></rect>
-            <path d="M4 11h16"></path>
-            <path d="M7 18v2M17 18v2"></path>
-            <circle cx="8" cy="14.5" r="0.8" fill="currentColor"></circle>
-            <circle cx="16" cy="14.5" r="0.8" fill="currentColor"></circle>
-          </svg>
-          <span>Buses</span>
-        </button>
-
-        <button class="nav-item" data-tab="community" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
-          </svg>
-          <span>Community</span>
-        </button>
-      </nav>
-    </div>
   </div>
 
   <!-- ==================== ALL BUSES DIRECTORY SHEET ==================== -->
@@ -366,12 +328,12 @@
       <div class="sheet-handle"></div>
       <div class="section-head">
         <div>
-          <h2 id="all-buses-title">All Riviera Trasporti Buses</h2>
+          <h2 id="all-buses-title">Bus directory</h2>
           <p id="all-buses-sub" class="subtitle">Tap any line to inspect route &amp; stops</p>
         </div>
         <button id="close-all-buses-btn" class="text-btn" type="button">Close</button>
       </div>
-      <input id="all-buses-filter" class="compact-input squircle-sm" type="text" placeholder="Filter by line or city (e.g. 12, Sanremo, Andora)..." autocomplete="off" />
+      <input aria-label="Filter by line or city" id="all-buses-filter" class="compact-input squircle-sm" type="text" placeholder="Filter by line or city (e.g. 12, Sanremo, Andora)..." autocomplete="off" />
       <div id="all-buses-list" class="found-bus-list all-buses-scroll"></div>
     </div>
   </div>
@@ -474,7 +436,7 @@
 
   <div id="toast" class="toast squircle-sm hidden" role="status"></div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="js/app.js"></script>
   <script>
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };

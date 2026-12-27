@@ -1,22 +1,12 @@
 import { MapController } from "./map.js";
-import {
-  isFirebaseConfigured,
-  watchAuth,
-  watchUserProfile,
-  watchActivePings,
-  watchCommunityPosts,
-  watchCommunityStops,
-  signInGoogle,
-  signInEmail,
-  signUpEmail,
-  logoutUser,
-  saveUserProfile,
-  createLivePing,
-  confirmLivePing,
-  createCommunityPost,
-  togglePostUpvote,
-  voteForUnmappedStop
-} from "./firebase.js";
+import { mountCoast } from "./riviera.js";
+import { drawNetwork } from "./network.js";
+import { departures, imperiaTime } from "./timetable.mjs";
+
+const byId = id => document.getElementById(id);
+mountCoast(byId("riviera"), byId("drive"), byId("light"));
+let fb = {};
+const firebaseReady = import("./firebase.js").catch(() => ({}));
 
 const FREEZE_MS = 15 * 60 * 1000;
 const PING_TTL_MS = 30 * 60 * 1000;
@@ -105,7 +95,8 @@ const shapesPromise = fetch("data/imperia-shapes.json?v=4")
       }
     };
     if (state.previewRoute) rerenderTarget(state.previewRoute, "home");
-    if (state.activeRoute && state.activeRoute !== state.previewRoute) rerenderTarget(state.activeRoute, "maps");
+    if (state.activeRoute) rerenderTarget(state.activeRoute, "maps");
+    refreshNetwork();
   })
   .catch(() => {
     roadSegmentsLoaded = true;
@@ -391,57 +382,13 @@ function friendlyAuthError(err) {
 }
 
 // ==================== TIMETABLE HELPERS ====================
-function getTodayDayKey() {
-  const day = new Date().getDay();
-  if (day === 0) return "sun";
-  if (day === 6) return "sat";
-  return "wd";
-}
-
-function timeToMins(hhmm) {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
-}
-
 function getUpcomingDepartures(stopIds, shortName, limitCount = 3) {
-  const dayKey = getTodayDayKey();
-  const ids = Array.isArray(stopIds) ? stopIds : [stopIds];
-  const merged = new Set();
-
-  ids.forEach((sid) => {
-    const lineTimes = state.timings?.[sid]?.[shortName];
-    if (!lineTimes) return;
-    const list = lineTimes[dayKey] || lineTimes.wd || lineTimes.sat || lineTimes.sun || [];
-    list.forEach((t) => merged.add(t));
-  });
-
-  if (merged.size === 0) return [];
-
-  const sorted = Array.from(merged).sort();
-  const now = new Date();
-  const nowMins = now.getHours() * 60 + now.getMinutes();
-
-  const todayNext = [];
-  for (const t of sorted) {
-    const mins = timeToMins(t);
-    if (mins >= nowMins) {
-      todayNext.push({ time: t, diffMins: mins - nowMins, tomorrow: false });
-      if (todayNext.length >= limitCount) break;
-    }
-  }
-
-  if (todayNext.length > 0) return todayNext;
-
-  return sorted.slice(0, limitCount).map((t) => ({
-    time: t,
-    diffMins: 24 * 60 - nowMins + timeToMins(t),
-    tomorrow: true
-  }));
+  return departures(state.timings, stopIds, shortName, limitCount);
 }
 
 function formatEtaLabel(dep) {
-  if (!dep) return { primary: "Scheduled", secondary: "" };
-  if (dep.tomorrow) return { primary: dep.time, secondary: "tomorrow" };
+  if (!dep) return { primary: "—", secondary: "No time" };
+  if (dep.dayLabel) return { primary: dep.time, secondary: dep.dayLabel };
   if (dep.diffMins <= 1) return { primary: dep.time, secondary: "now" };
   if (dep.diffMins < 60) return { primary: dep.time, secondary: `in ${dep.diffMins} min` };
   const hrs = Math.floor(dep.diffMins / 60);
@@ -735,54 +682,34 @@ function findNearbyBusesWithNearestBoarding(origin) {
 
 // ==================== NAVIGATION & SMOOTH LAYERED TRANSITIONS ====================
 const appShell = document.querySelector(".app-shell");
-const navButtons = document.querySelectorAll(".nav-item");
+const navButtons = document.querySelectorAll(".nav-item[data-tab]");
 const topAccountBtn = document.getElementById("top-account-btn");
-const views = {
-  home: document.getElementById("view-home"),
-  maps: document.getElementById("view-maps"),
-  community: document.getElementById("view-community"),
-  account: document.getElementById("view-account")
-};
-
 function switchTab(tab) {
-  const prevBase = appShell.dataset.baseTab || "home";
-  const viewHomeEl = views.home;
-
-  if (tab !== "account") {
-    state.lastMainTab = tab;
-  }
+  if (tab !== "account") state.lastMainTab = tab;
   state.activeTab = tab;
-
   if (tab === "home" || tab === "maps") {
-    if (tab === "maps" && prevBase === "home") {
-      const exitPx = window.innerHeight + viewHomeEl.scrollTop + 48;
-      appShell.style.setProperty("--home-exit-y", `${exitPx}px`);
-    }
-    if (tab === "home" && prevBase === "maps") {
-      viewHomeEl.scrollTop = 0;
-    }
-
     appShell.dataset.baseTab = tab;
     appShell.dataset.overlayTab = "none";
   } else {
     appShell.dataset.overlayTab = tab;
   }
-
+  window.scrollTo(0, 0);
   navButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tab));
   topAccountBtn.classList.toggle("active", tab === "account");
 
   if (tab === "home") {
-    mapCtrl.setMode("home");
+    renderHomeRoutesOrDepartures();
     mapCtrl.renderPings(getActivePings());
   } else if (tab === "maps") {
-    mapCtrl.setMode("full");
+    initMap();
+    mapCtrl.invalidateSize();
     mapCtrl.renderBaseStops(state.stopsList);
     mapCtrl.renderPings(getActivePings());
-    const routeToShow = state.activeRoute || state.previewRoute;
+    const routeToShow = state.activeRoute;
     if (routeToShow) {
-      state.activeRoute = routeToShow;
-      renderRouteOnFullMap(routeToShow, false);
+      renderRouteOnFullMap(routeToShow, true);
     }
+    refreshNetwork();
   } else if (tab === "community") {
     renderCommunityFeed();
   } else if (tab === "account") {
@@ -790,6 +717,7 @@ function switchTab(tab) {
   }
 }
 
+byId("brand").onclick = () => switchTab("home");
 navButtons.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 
 topAccountBtn.addEventListener("click", () => {
@@ -832,6 +760,10 @@ authModeToggleBtn.addEventListener("click", () => {
 });
 
 function requireAuth(actionFn) {
+  if (!fb.isFirebaseConfigured) {
+    showToast("Live services unavailable. You can still browse buses and maps.");
+    return;
+  }
   if (state.user) {
     actionFn();
     return;
@@ -852,7 +784,7 @@ function runPendingAuthAction() {
 document.getElementById("google-signin-btn").addEventListener("click", async () => {
   authErrorEl.classList.add("hidden");
   try {
-    await signInGoogle();
+    await fb.signInGoogle();
     authModal.classList.add("hidden");
     showToast("Signed in with Google");
   } catch (err) {
@@ -872,10 +804,10 @@ document.getElementById("email-signin-form").addEventListener("submit", async (e
   emailAuthSubmitBtn.disabled = true;
   try {
     if (state.authMode === "signup") {
-      await signUpEmail(name, email, password);
+      await fb.signUpEmail(name, email, password);
       showToast(`Welcome, ${name || "rider"}!`);
     } else {
-      await signInEmail(email, password);
+      await fb.signInEmail(email, password);
       showToast("Signed in");
     }
     authPassInput.value = "";
@@ -1575,11 +1507,13 @@ function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick,
 
   const selectItem = (item) => {
     if (!item) return;
+    clearTimeout(debounceId);
+    controller?.abort();
     listEl.classList.add("hidden");
     activeIdx = -1;
 
     if (item.type === "route") {
-      inputEl.value = `Bus ${item.route.shortName} · ${item.route.displayName}`;
+      inputEl.value = state.toStop?.name || "";
       updateClearBtn();
       if (snapNoteEl) snapNoteEl.classList.add("hidden");
       inspectBusLineOnHome(item.route);
@@ -1829,7 +1763,7 @@ function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick,
       controller = new AbortController();
       try {
         const places = await searchPhotonPlaces(val, controller.signal);
-        if (inputEl.value.trim() !== val) return;
+        if (inputEl.value.trim() !== val || listEl.classList.contains("hidden")) return;
         lastPlaceItems = places;
         renderDropdown(val);
       } catch {
@@ -1861,6 +1795,7 @@ function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick,
     } else if (e.key === "Escape") {
       listEl.classList.add("hidden");
     }
+    if (e.key.startsWith("Arrow")) rows[activeIdx]?.scrollIntoView({block:"nearest"});
   });
 
   // Use mousedown/pointerdown so selection fires cleanly before input blur on desktop & iOS
@@ -1903,7 +1838,7 @@ const homeMapLabel = document.getElementById("home-map-label");
 
 wireHybridAutocomplete(fromInput, document.getElementById("from-suggestions"), clearFromBtn, fromSnapNote, (stop) => {
   state.fromStop = stop;
-  if (stop) mapCtrl.setUserLocation(stop.lat, stop.lng, !state.toStop);
+
   renderHomeRoutesOrDepartures();
 }, false);
 
@@ -1926,7 +1861,9 @@ document.getElementById("swap-btn").addEventListener("click", () => {
 });
 
 document.getElementById("gps-from-btn").addEventListener("click", () => {
+  const previous = fromInput.value;
   detectUserLocation((nearest) => {
+    if (previous !== fromInput.value) return;
     state.fromStop = {
       name: `Current location (near ${nearest.stop.name})`,
       lat: state.userCoords.lat,
@@ -1939,32 +1876,32 @@ document.getElementById("gps-from-btn").addEventListener("click", () => {
     fromSnapNote.textContent = `Nearest stop: ${nearest.stop.name} (${nearest.distance}m) · checking nearby buses`;
     fromSnapNote.classList.remove("hidden");
     clearFromBtn.classList.remove("hidden");
-    mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, true);
+    startSilentBackgroundTracking();
     renderHomeRoutesOrDepartures();
   });
 });
 
+function refreshNetwork() {
+  const full = state.activeTab === "maps";
+  if (full && mapCtrl.map) return;
+  const trip = full ? state.activeRoute : state.previewRoute;
+  drawNetwork(byId(full ? "network" : "overview"), roadSegments, state.stopsList, trip, state.fromStop, getActivePings());
+}
+
 function previewRouteOnHomeMap(route) {
   state.previewRoute = route;
-  if (!route) {
-    mapCtrl.clearRoute();
-    homeMapLabel.textContent = "Full map";
+  homeMapLabel.textContent = route ? `${route.shortName} · Open map` : "Open map";
+  refreshNetwork();
+}
+
+function openTrip(route) {
+  if (state.liveRide.active && state.activeRoute !== route) {
+    switchTab("maps");
+    showToast("End the current ride before switching lines.");
     return;
   }
-  const dangerIds = getDangerStopIdsForRoute(route);
-  if (!route._roadSnapped) {
-    const built = buildRoadCoordsForStops(route.orderedStops);
-    if (built.coords) route.shapeCoords = built.coords;
-    if (built.missingPairs.length === 0 && roadSegmentsLoaded) route._roadSnapped = true;
-  }
-  mapCtrl.renderRoute(route.orderedStops, dangerIds, {
-    animate: true,
-    walkFrom: route.walkOrigin || null,
-    shapeCoords: route.shapeCoords
-  });
-  ensureRoadSnappedRoute(route, "home");
-  mapCtrl.renderPings(getActivePings());
-  homeMapLabel.textContent = `${route.shortName} · Open`;
+  state.activeRoute = route;
+  switchTab("maps");
 }
 
 function inspectBusLineOnHome(routeObj) {
@@ -1973,21 +1910,9 @@ function inspectBusLineOnHome(routeObj) {
   const orderedStops = dir.stopIds.map((id) => state.stopsById.get(id)).filter(Boolean);
   if (orderedStops.length < 2) return;
 
-  let boardStop = orderedStops[0];
-  let walkM = 0;
-  const ref = state.fromStop || state.userCoords;
-  if (ref) {
-    let minD = Infinity;
-    orderedStops.forEach((s) => {
-      const d = getDistanceMeters(ref.lat, ref.lng, s.lat, s.lng);
-      if (d < minD) {
-        minD = d;
-        boardStop = s;
-      }
-    });
-    walkM = Math.round(minD);
-  }
-
+  // The directory previews the entire pattern starting at its first stop.
+  const boardStop = orderedStops[0];
+  const walkM = 0;
   const routePreview = {
     shortName: routeObj.shortName,
     displayName: routeObj.displayName,
@@ -1997,134 +1922,63 @@ function inspectBusLineOnHome(routeObj) {
     isFullLine: true,
     boardStop,
     walkToBoardM: walkM,
-    walkOrigin: ref && walkM > 140 && walkM < 2000 ? { lat: ref.lat, lng: ref.lng } : null,
+    walkOrigin: null,
     departures: getUpcomingDepartures(boardStop.id, routeObj.shortName, 3)
   };
-  previewRouteOnHomeMap(routePreview);
-  showToast(`Previewing Bus ${routeObj.shortName}`);
+  openTrip(routePreview);
+}
+
+const badgeColors = ["#1a59bc","#bb3924","#107363","#704399","#9e3e73","#265478"];
+const badgeColor = line => badgeColors[parseInt(line, 10) % badgeColors.length] || badgeColors[0];
+function lineName(value) {
+  return value.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replaceAll(" - ", " – ");
 }
 
 function renderHomeRoutesOrDepartures() {
-  if (state.fromStop && !state.toStop) {
-    previewRouteOnHomeMap(null);
-    const nearby = findNearbyBusesWithNearestBoarding(state.fromStop);
-    routesHeadingEl.textContent = "Upcoming buses nearby";
-    routesCountEl.textContent = `${nearby.length} lines`;
-
-    if (nearby.length === 0) {
-      routesListEl.innerHTML = `<div class="card squircle meta-text">No stops within ${NEARBY_DEPARTURES_RADIUS_M}m. Tap "All buses" to browse all Riviera Trasporti lines.</div>`;
-      return;
-    }
-
-    routesListEl.innerHTML = nearby
-      .map((row) => {
-        const eta = formatEtaLabel(row.departures[0]);
-        const boardHint = row.walkToBoardM <= 150
-          ? `Board at ${row.boardStop.name}`
-          : `Board at ${row.boardStop.name} · ${formatWalk(row.walkToBoardM)}`;
-        return `
-          <button class="route-card squircle" data-line-preview="${escapeHtml(row.shortName)}" data-board-id="${escapeHtml(row.boardStop.id)}" type="button">
-            <div class="route-card-left">
-              <span class="line-badge">${escapeHtml(row.shortName)}</span>
-              <div style="min-width:0">
-                <div class="route-title">${escapeHtml(row.displayName)}</div>
-                <div class="route-next">${escapeHtml(boardHint)}</div>
-              </div>
-            </div>
-            <div class="route-right">
-              <span class="eta-time">${escapeHtml(eta.primary)}</span>
-              <span class="eta-sub">${escapeHtml(eta.secondary)}</span>
-            </div>
-          </button>
-        `;
-      })
-      .join("");
-
-    routesListEl.querySelectorAll("button[data-line-preview]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const sn = btn.dataset.linePreview;
-        const boardId = btn.dataset.boardId;
-        const routeObj = state.routesByShort.get(sn);
-        const dir = routeObj?.directions?.find((d) => d.stopIds.includes(boardId)) || routeObj?.directions?.[0];
-        if (!dir) return;
-        const startIdx = Math.max(0, dir.stopIds.indexOf(boardId));
-        const orderedStops = dir.stopIds.slice(startIdx).map((id) => state.stopsById.get(id)).filter(Boolean);
-        if (orderedStops.length < 2) return;
-        const boardStop = orderedStops[0];
-        const walkM = Math.round(getDistanceMeters(state.fromStop.lat, state.fromStop.lng, boardStop.lat, boardStop.lng));
-        previewRouteOnHomeMap({
-          shortName: sn,
-          displayName: routeObj.displayName,
-          orderedStops,
-          boardStop,
-          walkToBoardM: walkM,
-          walkOrigin: walkM > 140 ? { lat: state.fromStop.lat, lng: state.fromStop.lng } : null,
-          departures: getUpcomingDepartures(boardId, sn, 3)
-        });
-      });
-    });
+  if (state.activeTab !== "home") return;
+  const { fromStop, toStop } = state;
+  const rows = !fromStop ? [] : toStop ? findMatchingRoutes(fromStop, toStop) : findNearbyBusesWithNearestBoarding(fromStop);
+  previewRouteOnHomeMap(toStop ? rows[0] || null : null);
+  routesHeadingEl.textContent = toStop ? "Direct buses" : "Nearby departures";
+  routesCountEl.textContent = fromStop
+    ? `${rows.length} ${rows.length === 1 ? "line" : "lines"} · Scheduled times in Imperia`
+    : "Choose a starting point to see departures.";
+  if (!rows.length) {
+    routesListEl.innerHTML = fromStop ? `<p class="card meta-text">${toStop ? "No direct bus found. Try a nearby stop or browse all buses." : "No stops within 1.1 km. Choose another starting point."}</p>` : "";
     return;
   }
-
-  if (!state.fromStop || !state.toStop) {
-    routesHeadingEl.textContent = "All Riviera Trasporti buses";
-    routesCountEl.textContent = `${state.routes.length} lines`;
-    routesListEl.innerHTML = `<div class="card squircle meta-text">Set From &amp; Where to? above, or tap <strong>All buses</strong> to browse every line.</div>`;
-    previewRouteOnHomeMap(null);
-    return;
-  }
-
-  const routes = findMatchingRoutes(state.fromStop, state.toStop);
-  routesHeadingEl.textContent = "Buses going there";
-  routesCountEl.textContent = `${routes.length} available`;
-
-  if (routes.length === 0) {
-    routesListEl.innerHTML = `<div class="card squircle meta-text">No single direct bus found between these two points. Tap <strong>All buses</strong> to inspect all lines.</div>`;
-    mapCtrl.renderRoute([state.fromStop, state.toStop], new Set(), { animate: true });
-    homeMapLabel.textContent = "Open map";
-    return;
-  }
-
-  previewRouteOnHomeMap(routes[0]);
-
-  routesListEl.innerHTML = routes
-    .map((r, idx) => {
-      const eta = formatEtaLabel(r.departures[0]);
-      const boardLine = r.walkToBoardM <= 150
-        ? `Board at ${r.boardStop.name}`
-        : `Board at ${r.boardStop.name} (${formatWalk(r.walkToBoardM)})`;
-
-      return `
-        <button class="route-card squircle ${idx === 0 ? "selected" : ""} ${r.alertsCount > 0 ? "alerted" : ""}" data-idx="${idx}" type="button">
-          <div class="route-card-left">
-            <span class="line-badge">${escapeHtml(r.shortName)}</span>
-            <div style="min-width:0">
-              <div class="route-title">${escapeHtml(r.displayName)}</div>
-              <div class="route-next"><span class="walk-chip">${escapeHtml(boardLine)}</span></div>
-            </div>
-          </div>
-          <div class="route-right">
-            ${r.alertsCount > 0 ? `<span class="alert-tag">${r.alertsCount} alert${r.alertsCount > 1 ? "s" : ""}</span>` : `<span class="eta-time">${escapeHtml(eta.primary)}</span>`}
-            <span class="eta-sub">${r.alertsCount > 0 ? escapeHtml(eta.primary) : escapeHtml(eta.secondary || `${r.orderedStops.length - 1} stops`)}</span>
-          </div>
-        </button>
-      `;
-    })
-    .join("");
-
-  routesListEl.querySelectorAll(".route-card[data-idx]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const chosen = routes[Number(btn.dataset.idx)];
-      previewRouteOnHomeMap(chosen);
-      requireAuth(() => {
-        state.activeRoute = chosen;
-        switchTab("maps");
-      });
-    });
-  });
+  routesListEl.innerHTML = rows.map((row, i) => {
+    const eta = formatEtaLabel(row.departures[0]);
+    const hint = row.boardStop.name + (row.walkToBoardM > 150 ? " · " + formatWalk(row.walkToBoardM) : "");
+    return `
+      <button class="route-card" data-idx="${i}" type="button">
+        <span class="route-card-left">
+          <span class="line-badge" style="--badge:${badgeColor(row.shortName)}">${escapeHtml(row.shortName)}</span>
+          <span style="min-width:0">
+            <span class="route-title">${escapeHtml(lineName(row.displayName))}</span>
+            <span class="route-next">${escapeHtml(hint)}</span>
+          </span>
+        </span>
+        <span class="route-right">
+          <span class="eta-time">${escapeHtml(eta.primary)}</span>
+          <span class="eta-sub">${row.alertsCount ? "⚠ " : ""}${escapeHtml(eta.secondary)}</span>
+        </span>
+      </button>`;
+  }).join("");
+  routesListEl.onclick = e => {
+    const button = e.target.closest(".route-card");
+    if (!button) return;
+    const row = rows[button.dataset.idx];
+    if (row.orderedStops) return openTrip(row);
+    const route = state.routesByShort.get(row.shortName);
+    const id = row.boardStop.id;
+    const dir = route?.directions.find(d => d.stopIds.includes(id) && d.stopIds.indexOf(id) < d.stopIds.length-1);
+    if (!dir) return route ? inspectBusLineOnHome(route) : showToast("No stop sequence available.");
+    const orderedStops = dir.stopIds.slice(dir.stopIds.indexOf(id)).map(key => state.stopsById.get(key)).filter(Boolean);
+    openTrip({ ...row, orderedStops, walkOrigin: row.walkToBoardM > 140 ? fromStop : null });
+  };
 }
 
-// ==================== ALL BUSES SHEET ====================
 const allBusesModal = document.getElementById("all-buses-modal");
 const allBusesListEl = document.getElementById("all-buses-list");
 const allBusesFilterEl = document.getElementById("all-buses-filter");
@@ -2138,13 +1992,13 @@ function renderAllBusesSheet(filter = "") {
   });
 
   allBusesSubEl.textContent = `${list.length} of ${state.routes.length} Riviera Trasporti lines`;
-  allBusesListEl.innerHTML = list
+  allBusesListEl.innerHTML = !list.length ? '<p class="meta-text">No lines found. Try a different town or number.</p>' : list
     .map(
       (r) => `
         <button class="found-bus-option" data-short="${escapeHtml(r.shortName)}" type="button">
-          <span class="found-bus-badge">${escapeHtml(r.shortName)}</span>
+          <span class="found-bus-badge" style="--badge:${badgeColor(r.shortName)}">${escapeHtml(r.shortName)}</span>
           <div style="min-width: 0;">
-            <div class="found-bus-name">${escapeHtml(r.displayName)}</div>
+            <div class="found-bus-name">${escapeHtml(lineName(r.displayName))}</div>
             <div class="found-bus-sub">${r.directions?.[0]?.stopIds?.length || 0} stops · ${r.directions?.length || 1} pattern${(r.directions?.length || 1) > 1 ? "s" : ""}</div>
           </div>
         </button>
@@ -2177,14 +2031,11 @@ document.getElementById("open-all-buses-btn").addEventListener("click", () => {
 allBusesFilterEl.addEventListener("input", () => renderAllBusesSheet(allBusesFilterEl.value));
 document.getElementById("close-all-buses-btn").addEventListener("click", () => {
   allBusesModal.classList.add("hidden");
-  switchTab("home");
 });
 
 document.getElementById("expand-map-btn").addEventListener("click", () => {
-  requireAuth(() => {
-    if (state.previewRoute) state.activeRoute = state.previewRoute;
-    switchTab("maps");
-  });
+  if (state.previewRoute) openTrip(state.previewRoute);
+  else switchTab("maps");
 });
 
 // ==================== FULL MAP HUD ====================
@@ -2225,11 +2076,13 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
   ensureRoadSnappedRoute(route, "maps");
   mapCtrl.renderPings(getActivePings());
 
-  const eta = formatEtaLabel(route.departures?.[0]);
+  route.departures = getUpcomingDepartures(route.boardStop.id, route.shortName);
+  const eta = formatEtaLabel(route.departures[0]);
   pillText.textContent = `${route.shortName} · ${stops[0].name}`;
   document.getElementById("hud-line-badge").textContent = route.shortName;
-  document.getElementById("hud-headsign").textContent = route.displayName;
-  document.getElementById("hud-stops-meta").textContent = eta.primary !== "Scheduled"
+  byId("hud-headsign").textContent = lineName(route.displayName);
+  byId("hud-line-badge").style.setProperty("--badge", badgeColor(route.shortName));
+  document.getElementById("hud-stops-meta").textContent = eta.primary !== "—"
     ? `Next ${eta.primary} (${eta.secondary}) · ${stops.length - 1} stops`
     : `${stops.length - 1} stops to ${stops[stops.length - 1].name}`;
 
@@ -2263,7 +2116,7 @@ function renderRouteOnFullMap(route, redrawRoute = true) {
 
   hud.classList.remove("hidden");
   syncLiveRideUI();
-  refreshRideProximityCheck();
+  if (redrawRoute && state.userCoords) refreshRideProximityCheck();
 }
 
 document.getElementById("hud-clear-btn").addEventListener("click", () => {
@@ -2273,7 +2126,8 @@ document.getElementById("hud-clear-btn").addEventListener("click", () => {
   mapCtrl.clearRoute();
   document.getElementById("route-hud").classList.add("hidden");
   document.getElementById("map-pill-text").textContent = "Imperia Live Map";
-  homeMapLabel.textContent = "Full map";
+  homeMapLabel.textContent = "Open map";
+  refreshNetwork();
 });
 
 document.getElementById("live-status-pill").addEventListener("click", () => {
@@ -2341,7 +2195,7 @@ document.getElementById("community-form").addEventListener("submit", (e) => {
 
   requireAuth(async () => {
     try {
-      await createCommunityPost({
+      await fb.createCommunityPost({
         uid: state.user.uid,
         author: state.user.name || "Imperia Rider",
         type: state.communityType,
@@ -2399,7 +2253,7 @@ function renderCommunityFeed() {
         if (!post) return;
         const already = (post.upvotedBy || []).includes(state.user.uid);
         try {
-          await togglePostUpvote(post.id, state.user.uid, already);
+          await fb.togglePostUpvote(post.id, state.user.uid, already);
         } catch (err) {
           showToast(err.message || "Could not update vote.");
         }
@@ -2525,7 +2379,7 @@ document.getElementById("verify-yes-btn").addEventListener("click", () => {
 
     const customName = verifyStopNameInput.value.trim() || verifyStopPlace.textContent.trim();
     try {
-      const res = await voteForUnmappedStop({
+      const res = await fb.voteForUnmappedStop({
         uid: state.user.uid,
         busLine: spot.busLine,
         lat: spot.lat,
@@ -2563,7 +2417,9 @@ const foundSearchInput = document.getElementById("found-stop-search");
 
 function openFoundSheet() {
   requireAuth(() => {
+    state.foundStop = null;
     state.foundBus = null;
+    foundBusListEl.replaceChildren();
     foundSearchInput.value = "";
     foundModal.classList.remove("hidden");
     updateFreezeUI();
@@ -2571,8 +2427,7 @@ function openFoundSheet() {
     if (state.userCoords) {
       const nearest = findNearestStop(state.userCoords.lat, state.userCoords.lng);
       if (nearest) setFoundStop(nearest.stop, `${nearest.distance} m from your location`);
-    } else if (state.fromStop && !state.fromStop.isLocation) {
-      setFoundStop(state.fromStop, "Selected stop");
+
     } else {
       detectUserLocation(
         (nearest) => setFoundStop(nearest.stop, `${nearest.distance} m from your location`),
@@ -2696,7 +2551,7 @@ submitFoundBtn.addEventListener("click", async () => {
         foundModal.classList.add("hidden");
         return;
       }
-      await confirmLivePing({
+      await fb.confirmLivePing({
         ping: existing,
         uid: state.user.uid,
         historyEntry: {
@@ -2708,7 +2563,7 @@ submitFoundBtn.addEventListener("click", async () => {
       });
       showToast("Alert confirmed live · +2 pts");
     } else {
-      await createLivePing({
+      await fb.createLivePing({
         uid: state.user.uid,
         busLine: state.foundBus,
         busLabel,
@@ -2748,7 +2603,8 @@ function updateLiveStatusPill() {
   const text = document.getElementById("live-status-text");
 
   pill.classList.toggle("has-alerts", count > 0);
-  text.textContent = count > 0 ? `${count} alert${count > 1 ? "s" : ""}` : "Clear";
+  pill.classList.toggle("offline", !fb.isFirebaseConfigured);
+  text.textContent = !fb.isFirebaseConfigured ? "Alerts" : count > 0 ? `${count} alert${count > 1 ? "s" : ""}` : "Clear";
 }
 
 function updateTopAccountBadge() {
@@ -2849,7 +2705,7 @@ document.getElementById("profile-details-form").addEventListener("submit", (e) =
       emergencyContact: document.getElementById("profile-emergency").value.trim()
     };
     try {
-      await saveUserProfile(state.user.uid, updates);
+      await fb.saveUserProfile(state.user.uid, updates);
       document.getElementById("profile-accordion").open = false;
       showToast("Saved to your account");
     } catch (err) {
@@ -2860,7 +2716,7 @@ document.getElementById("profile-details-form").addEventListener("submit", (e) =
 
 document.getElementById("account-auth-btn").addEventListener("click", async () => {
   if (state.user) {
-    await logoutUser();
+    await fb.logoutUser();
     showToast("Signed out");
   } else {
     requireAuth(() => renderAccount());
@@ -2889,12 +2745,11 @@ function detectUserLocation(onSuccess, onFail) {
 
 // ==================== WIRE LIVE FIREBASE LISTENERS ====================
 function connectFirebaseRealtime() {
-  if (!isFirebaseConfigured) {
-    showToast("Paste your Firebase config into js/firebase.js to activate live sync.");
+  if (!fb.isFirebaseConfigured) {
     return;
   }
 
-  watchAuth((fbUser) => {
+  fb.watchAuth((fbUser) => {
     if (state.unsubUserProfile) {
       state.unsubUserProfile();
       state.unsubUserProfile = null;
@@ -2922,7 +2777,7 @@ function connectFirebaseRealtime() {
     renderAccount();
     runPendingAuthAction();
 
-    state.unsubUserProfile = watchUserProfile(fbUser.uid, (profile) => {
+    state.unsubUserProfile = fb.watchUserProfile(fbUser.uid, (profile) => {
       state.user = profile;
       state.lastPingAt = Math.max(state.lastPingAt, profile.lastPingAt || 0);
       renderAccount();
@@ -2931,7 +2786,7 @@ function connectFirebaseRealtime() {
   });
 
   // Real-time pings across all Imperia phones
-  watchActivePings(PING_TTL_MS, (livePings) => {
+  fb.watchActivePings(PING_TTL_MS, (livePings) => {
     state.pings = livePings;
     updateLiveStatusPill();
     mapCtrl.renderPings(getActivePings());
@@ -2942,13 +2797,13 @@ function connectFirebaseRealtime() {
   });
 
   // Real-time Community posts & upvotes
-  watchCommunityPosts((posts) => {
+  fb.watchCommunityPosts((posts) => {
     state.communityPosts = posts;
     renderCommunityFeed();
   });
 
   // Real-time verified 3-rider community stops
-  watchCommunityStops((stops) => {
+  fb.watchCommunityStops((stops) => {
     state.communityStops = stops;
     rebuildStopIndexes();
     mapCtrl.renderBaseStops(state.stopsList);
@@ -2957,166 +2812,62 @@ function connectFirebaseRealtime() {
 
 // ==================== BOOT ====================
 
-// ==================== TRANSPARENT TEXT-ONLY BRAND LOGO ====================
-function renderCleanBrandLogo() {
-  const imgEl = document.getElementById("app-logo");
-  const fallbackEl = document.getElementById("logo-fallback");
-  if (!imgEl) return;
-
-  const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const primarySrc = isDark ? "assets/icons/logo-dark.png" : "assets/icons/logo-light.png";
-  const secondarySrc = isDark ? "assets/icons/logo-light.png" : "assets/icons/logo-dark.png";
-
-  const processSrc = (src, triedFallback) => {
-    const raw = new Image();
-    raw.onload = () => {
-      const w = raw.naturalWidth;
-      const h = raw.naturalHeight;
-      if (!w || !h) return;
-
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(raw, 0, 0);
-
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const d = imgData.data;
-
-      // Sample 4 corners to detect whether background is transparent, dark, or light
-      const cornerCoords = [
-        [0, 0],
-        [w - 1, 0],
-        [0, h - 1],
-        [w - 1, h - 1]
-      ];
-      let cornerAlpha = 0;
-      let cornerLum = 0;
-      cornerCoords.forEach(([x, y]) => {
-        const idx = (y * w + x) * 4;
-        cornerAlpha += d[idx + 3];
-        cornerLum += 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-      });
-      cornerAlpha /= 4;
-      cornerLum /= 4;
-
-      const alreadyTransparent = cornerAlpha < 25;
-      const isDarkBg = cornerLum < 128;
-
-      let minLum = 255;
-      let maxLum = 0;
-      if (!alreadyTransparent) {
-        for (let i = 0; i < d.length; i += 4) {
-          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          if (lum < minLum) minLum = lum;
-          if (lum > maxLum) maxLum = lum;
-        }
-      }
-
-      const [tr, tg, tb] = isDark ? [245, 245, 247] : [29, 29, 31];
-      let minX = w, minY = h, maxX = 0, maxY = 0;
-      let hasInk = false;
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const i = (y * w + x) * 4;
-          let outAlpha = d[i + 3];
-
-          if (!alreadyTransparent) {
-            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-            const dist = isDarkBg ? Math.max(0, lum - cornerLum) : Math.max(0, cornerLum - lum);
-            const span = isDarkBg ? Math.max(40, maxLum - cornerLum) : Math.max(40, cornerLum - minLum);
-            const norm = dist / span;
-            outAlpha = norm < 0.16 ? 0 : Math.min(255, Math.round(((norm - 0.16) / 0.52) * 255));
-          }
-
-          d[i] = tr;
-          d[i + 1] = tg;
-          d[i + 2] = tb;
-          d[i + 3] = outAlpha;
-
-          if (outAlpha > 20) {
-            hasInk = true;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-          }
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
-
-      if (hasInk) {
-        const pad = 2;
-        const cx = Math.max(0, minX - pad);
-        const cy = Math.max(0, minY - pad);
-        const cw = Math.min(w - cx, maxX - minX + 1 + pad * 2);
-        const ch = Math.min(h - cy, maxY - minY + 1 + pad * 2);
-
-        const out = document.createElement("canvas");
-        out.width = cw;
-        out.height = ch;
-        out.getContext("2d").drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
-        imgEl.src = out.toDataURL("image/png");
-      } else {
-        imgEl.src = c.toDataURL("image/png");
-      }
-
-      imgEl.style.display = "block";
-      if (fallbackEl) fallbackEl.classList.add("hidden");
-    };
-
-    raw.onerror = () => {
-      if (!triedFallback) {
-        processSrc(secondarySrc, true);
-      } else {
-        imgEl.style.display = "none";
-        if (fallbackEl) fallbackEl.classList.remove("hidden");
-      }
-    };
-    raw.src = src;
-  };
-
-  processSrc(primarySrc, false);
+function initMap() {
+  if (mapCtrl.map || !window.L) return;
+  mapCtrl.init();
+  byId("network").hidden = true;
+  mapCtrl.map.on("dragstart", () => {
+    if (state.liveRide.active) state.liveRide.followGps = false;
+  });
+  if (state.userCoords) mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, true);
 }
 
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderCleanBrandLogo);
+function initShortcuts() {
+  const names = ["Stazione di Imperia", "Università di Imperia", "Porto Maurizio", "Sanremo Autostazione"];
+  const list = byId("quick-list");
+  for (const name of names) {
+    const place = IMPERIA_LANDMARKS.find(l => l.title === name);
+    const button = document.createElement("button");
+    button.className = "quick";
+    button.append(document.querySelector(".place svg").cloneNode(true), name);
+    button.onclick = () => {
+      state.toStop = { ...place, name, isPlace:true };
+      toInput.value = name;
+      clearToBtn.classList.remove("hidden");
+      toSnapNote.classList.add("hidden");
+      renderHomeRoutesOrDepartures();
+      byId("routes-section").scrollIntoView({block:"start"});
+    };
+    list.append(button);
+  }
+}
 
 async function boot() {
-  renderCleanBrandLogo();
+  const tick = () => byId("clock").textContent = imperiaTime().text;
+  tick();
+  setInterval(tick, 10000);
   await loadBusData();
-  mapCtrl.init();
-  mapCtrl.setMode("home");
-  connectFirebaseRealtime();
-  updateLiveStatusPill();
+  state.fromStop = { ...IMPERIA_LANDMARKS[0], name:"Piazza Dante", isPlace:true };
+  fromInput.value = state.fromStop.name;
+  clearFromBtn.classList.remove("hidden");
+  initShortcuts();
+  renderHomeRoutesOrDepartures();
   renderAccount();
   renderCommunityFeed();
-
-  detectUserLocation(
-    (nearest) => {
-      mapCtrl.setUserLocation(state.userCoords.lat, state.userCoords.lng, true);
-      startSilentBackgroundTracking();
-      if (!state.fromStop) {
-        state.fromStop = {
-          name: `Current location (near ${nearest.stop.name})`,
-          lat: state.userCoords.lat,
-          lng: state.userCoords.lng,
-          isLocation: true,
-          stopIds: nearest.stop.stopIds,
-          lines: nearest.stop.lines
-        };
-        fromInput.value = "Current location";
-        fromSnapNote.textContent = `Nearest stop: ${nearest.stop.name} (${nearest.distance}m) · checking nearby buses`;
-        fromSnapNote.classList.remove("hidden");
-        clearFromBtn.classList.remove("hidden");
-        renderHomeRoutesOrDepartures();
-      }
-    },
-    () => {
-      renderHomeRoutesOrDepartures();
-    }
-  );
+  updateLiveStatusPill();
+  firebaseReady.then(module => {
+    fb = module;
+    connectFirebaseRealtime();
+    updateLiveStatusPill();
+  });
+  // Only restore GPS automatically if the rider has already granted access.
+  navigator.permissions?.query({name:"geolocation"}).then(status => {
+    if (status.state === "granted" && fromInput.value === "Piazza Dante") byId("gps-from-btn").click();
+  }).catch(() => {});
+  new ResizeObserver(refreshNetwork).observe(byId("overview"));
+  window.addEventListener("load", () => {
+    if (state.activeTab === "maps" && !mapCtrl.map && window.L) switchTab("maps");
+  });
 
   let lastActivePingKey = "";
   setInterval(() => {
@@ -3127,6 +2878,7 @@ async function boot() {
       lastActivePingKey = key;
       mapCtrl.renderPings(active);
       renderHomeRoutesOrDepartures();
+      refreshNetwork();
       if (state.activeTab === "maps" && state.activeRoute) {
         renderRouteOnFullMap(state.activeRoute, false);
       }
@@ -3135,42 +2887,20 @@ async function boot() {
 
   setInterval(() => {
     renderHomeRoutesOrDepartures();
+    if (state.activeTab === "maps" && state.activeRoute && !state.liveRide.active) {
+      renderRouteOnFullMap(state.activeRoute, false);
+    }
   }, 60000);
 
-  const onViewportResize = () => mapCtrl.invalidateSize();
-  window.addEventListener("resize", onViewportResize);
-  window.addEventListener("orientationchange", () => setTimeout(onViewportResize, 200));
+  window.addEventListener("resize", () => {
+    mapCtrl.invalidateSize();
+    refreshNetwork();
+  });
 }
 
 boot();
-
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
-  });
-}
-
-// ==================== IOS KEYBOARD VIEWPORT SHIFT GUARD ====================
-function resetIOSViewportShift() {
-  if (window.scrollY !== 0 || window.scrollX !== 0) {
-    window.scrollTo(0, 0);
-  }
-  document.documentElement.scrollTop = 0;
-  document.body.scrollTop = 0;
-  mapCtrl.invalidateSize();
-}
-
-document.addEventListener("focusout", () => {
-  setTimeout(resetIOSViewportShift, 60);
-  setTimeout(resetIOSViewportShift, 260);
-});
-
-if (window.visualViewport) {
-  window.visualViewport.addEventListener("resize", () => {
-    if (window.visualViewport.height >= window.innerHeight - 40) {
-      resetIOSViewportShift();
-    }
-  });
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
 // ==================== LIVE "START RIDE" JOURNEY TRACKER ====================
@@ -3454,12 +3184,14 @@ function startLiveRide() {
     return;
   }
 
+  const route = state.activeRoute;
   hudRideBtn.disabled = true;
   hudRideBtn.textContent = "Checking your distance...";
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       state.userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      if (state.activeRoute !== route || state.liveRide.active) return;
       beginVerifiedLiveRide({
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
@@ -3468,12 +3200,9 @@ function startLiveRide() {
       });
     },
     () => {
-      if (state.userCoords) {
-        beginVerifiedLiveRide(state.userCoords);
-      } else {
-        syncLiveRideUI();
-        showToast("Turn on Location Services to start a live ride.");
-      }
+      if (state.activeRoute !== route || state.liveRide.active) return;
+      syncLiveRideUI();
+      showToast("Turn on Location Services to start a live ride.");
     },
     { enableHighAccuracy: true, maximumAge: 6000, timeout: 8000 }
   );
@@ -3499,16 +3228,12 @@ function stopLiveRide(notify = true) {
 
 function toggleLiveRide() {
   if (state.liveRide.active) stopLiveRide(true);
-  else startLiveRide();
+  else if (!mapCtrl.map) showToast("Connect to the live map to start tracking.");
+  else requireAuth(startLiveRide);
 }
 
 hudRideBtn?.addEventListener("click", toggleLiveRide);
 
-if (mapCtrl?.map) {
-  mapCtrl.map.on("dragstart", () => {
-    if (state.liveRide.active) state.liveRide.followGps = false;
-  });
-}
 document.getElementById("map-locate-btn")?.addEventListener("click", () => {
   if (state.liveRide.active) {
     state.liveRide.followGps = true;
