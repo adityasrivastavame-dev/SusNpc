@@ -351,3 +351,38 @@ body:has(.modal-backdrop:not(.hidden)){overflow:hidden}
   .input-wrap input{font-size:16px}
   .topbar-right{gap:9px}
 }
+
+
+/* Riviera motion: keep the map's fixed positioning and Leaflet transforms intact. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes riviera-arrive {
+    from { opacity: .35; translate: 0 8px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes riviera-fade {
+    from { opacity: .35; }
+    to { opacity: 1; }
+  }
+  @keyframes riviera-sheet {
+    from { opacity: 0; translate: 0 18px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  #view-home, #view-community, #view-account {
+    animation: riviera-arrive 260ms cubic-bezier(.2,.75,.25,1) both;
+  }
+  #view-maps, .shared-map-stage {
+    animation: riviera-fade 220ms ease-out both;
+  }
+  .modal-backdrop:not(.hidden) { animation: riviera-fade 180ms ease-out both; }
+  .modal-backdrop:not(.hidden) .modal-sheet {
+    animation: riviera-sheet 280ms cubic-bezier(.2,.75,.25,1) both;
+  }
+  body, .global-topbar, .bottom-nav, .fields, .card, .modal-sheet,
+  .route-card, .quick, .nav-item, .account-top-avatar, .suggestions,
+  .input-group, .points-pill, .filter-chip {
+    transition: background-color 320ms ease, color 320ms ease, border-color 320ms ease;
+  }
+  #light svg { transition: rotate 380ms cubic-bezier(.2,.75,.25,1), color 320ms, fill 320ms; }
+  .night #light svg { rotate: -22deg; }
+  .nav-item.active:after { animation: riviera-fade 220ms ease-out both; }
+}
