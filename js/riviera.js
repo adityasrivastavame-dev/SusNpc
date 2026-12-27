@@ -229,7 +229,30 @@ export function mountCoast(canvas, drive, light) {
     bus(center-78+Math.round(offset),114);
     if(visible && !document.hidden && !reduce.matches) timer=setTimeout(frame,start===null?250:32);
   }
+  let previousCoast;
   light.onclick=()=>{
+    previousCoast?.remove();
+    // Preserve the outgoing pixel-art frame while the new palette is drawn.
+    if (!reduce.matches && canvas.width && canvas.height && canvas.clientWidth) {
+      const snapshot = document.createElement("canvas");
+      snapshot.width = canvas.width;
+      snapshot.height = canvas.height;
+      snapshot.getContext("2d").drawImage(canvas,0,0);
+      snapshot.setAttribute("aria-hidden","true");
+      Object.assign(snapshot.style,{
+        position:"absolute",inset:"0",width:"100%",height:"100%",
+        imageRendering:"pixelated",pointerEvents:"none"
+      });
+      canvas.after(snapshot);
+      previousCoast = snapshot;
+      const fade = snapshot.animate([{opacity:1},{opacity:0}],{
+        duration:480,easing:"ease-in-out",fill:"forwards"
+      });
+      fade.onfinish = () => {
+        snapshot.remove();
+        if (previousCoast === snapshot) previousCoast = null;
+      };
+    }
     night=!night;
     light.setAttribute("aria-pressed",String(night));
     document.documentElement.classList.toggle("night",night);
