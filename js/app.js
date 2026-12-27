@@ -1511,6 +1511,8 @@ function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick,
     controller?.abort();
     listEl.classList.add("hidden");
     activeIdx = -1;
+    lastPlaceItems = [];
+    inputEl.blur();
 
     if (item.type === "route") {
       inputEl.value = state.toStop?.name || "";
@@ -1752,7 +1754,12 @@ function wireHybridAutocomplete(inputEl, listEl, clearBtnEl, snapNoteEl, onPick,
       return;
     }
 
-    // Instant 0ms render for Landmarks + Stops + Bus Lines
+    // Discard the previous selection as soon as the rider changes its text.
+    if (snapNoteEl) snapNoteEl.classList.add("hidden");
+    if ((inputEl.id === "from-input" && state.fromStop) ||
+        (inputEl.id === "to-input" && state.toStop)) onPick(null);
+
+    // Rank the bundled landmarks, stops and lines before remote results arrive.
     renderDropdown(val);
 
     // Fetch live Photon + Nominatim results in parallel and smoothly re-rank
@@ -1838,7 +1845,6 @@ const homeMapLabel = document.getElementById("home-map-label");
 
 wireHybridAutocomplete(fromInput, document.getElementById("from-suggestions"), clearFromBtn, fromSnapNote, (stop) => {
   state.fromStop = stop;
-
   renderHomeRoutesOrDepartures();
 }, false);
 
@@ -1912,7 +1918,6 @@ function inspectBusLineOnHome(routeObj) {
 
   // The directory previews the entire pattern starting at its first stop.
   const boardStop = orderedStops[0];
-  const walkM = 0;
   const routePreview = {
     shortName: routeObj.shortName,
     displayName: routeObj.displayName,
@@ -1921,7 +1926,7 @@ function inspectBusLineOnHome(routeObj) {
     shapeCoords: getFullShapeCoords(dir.shapeId, orderedStops),
     isFullLine: true,
     boardStop,
-    walkToBoardM: walkM,
+    walkToBoardM: 0,
     walkOrigin: null,
     departures: getUpcomingDepartures(boardStop.id, routeObj.shortName, 3)
   };
@@ -2427,11 +2432,13 @@ function openFoundSheet() {
     if (state.userCoords) {
       const nearest = findNearestStop(state.userCoords.lat, state.userCoords.lng);
       if (nearest) setFoundStop(nearest.stop, `${nearest.distance} m from your location`);
-
     } else {
       detectUserLocation(
-        (nearest) => setFoundStop(nearest.stop, `${nearest.distance} m from your location`),
+        (nearest) => {
+          if (!state.foundStop) setFoundStop(nearest.stop, `${nearest.distance} m from your location`);
+        },
         () => {
+          if (state.foundStop) return;
           foundStopNameEl.textContent = "Pick your stop below";
           foundStopDistEl.textContent = "Location unavailable";
         }
@@ -2829,14 +2836,16 @@ function initShortcuts() {
     const place = IMPERIA_LANDMARKS.find(l => l.title === name);
     const button = document.createElement("button");
     button.className = "quick";
-    button.append(document.querySelector(".place svg").cloneNode(true), name);
+    button.append(document.querySelector(".place svg").cloneNode(true), name.replace(" di Imperia", "").replace(" Autostazione", ""));
+    button.title = name;
     button.onclick = () => {
       state.toStop = { ...place, name, isPlace:true };
       toInput.value = name;
       clearToBtn.classList.remove("hidden");
       toSnapNote.classList.add("hidden");
       renderHomeRoutesOrDepartures();
-      byId("routes-section").scrollIntoView({block:"start"});
+      if (!state.fromStop) fromInput.focus();
+      else byId("routes-section").scrollIntoView({block:"start"});
     };
     list.append(button);
   }
@@ -3242,3 +3251,30 @@ document.getElementById("map-locate-btn")?.addEventListener("click", () => {
   }
   setTimeout(syncLiveRideUI, 800);
 });
+
+// Keep keyboard navigation in the active sheet and restore the opener on close.
+for (const modal of document.querySelectorAll(".modal-backdrop")) {
+  const close = modal.querySelector('[id^="close-"]');
+  let opener;
+  new MutationObserver(() => {
+    if (modal.classList.contains("hidden")) {
+      opener?.focus({preventScroll:true});
+      return;
+    }
+    opener = document.activeElement;
+    (modal.querySelector("#all-buses-filter") || close)?.focus({preventScroll:true});
+  }).observe(modal, { attributes:true, attributeFilter:["class"] });
+  modal.addEventListener("keydown", event => {
+    if (event.key === "Escape") close?.click();
+    if (event.key !== "Tab") return;
+    const items = [...modal.querySelectorAll("input:enabled, button:enabled")].filter(el => el.getClientRects().length);
+    const first = items[0], last = items.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+}

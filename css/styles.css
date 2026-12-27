@@ -329,3 +329,25 @@ body:has(.modal-backdrop:not(.hidden)){overflow:hidden}
   .nav-item,.dock-found-btn{font-size:13px}
   .topbar-right,.bottom-nav{gap:9px}
 }
+/* Keep shortcuts in reach even at a hub with dozens of departures. */
+@media(min-width:760px) and (min-height:720px){
+  .board aside{align-self:start;position:sticky;top:calc(var(--bar) + 22px)}
+}
+@media(max-width:759px){
+  .board{display:flex;flex-direction:column;gap:21px;padding-top:16px}
+  .board aside{display:contents}
+  .shortcuts{order:-1;margin:0}
+  .shortcuts h2,.quick:after{display:none}
+  #quick-list{display:flex;overflow-x:auto;gap:8px;scrollbar-width:none;padding:2px 0}
+  .quick{width:auto;flex:none;gap:5px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+  .quick svg{width:15px;height:15px}
+  .quick:focus-visible{outline-offset:-3px}
+  .input-group{scroll-margin-top:calc(var(--bar) + 15px)}
+  .suggestions{max-height:min(310px,38dvh)}
+  .board #expand-map-btn{order:1}
+}
+@media(max-width:365px){
+  .place{font-size:10px}
+  .input-wrap input{font-size:16px}
+  .topbar-right{gap:9px}
+}
