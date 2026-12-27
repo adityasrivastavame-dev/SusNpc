@@ -1,9 +1,12 @@
-const CACHE_NAME = "susnpc-v15";
+const CACHE_NAME = "susnpc-v16";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./css/styles.css",
+  "./css/pass.css",
+  "./js/rewards.mjs",
+  "./js/pass.js",
   "./js/app.js",
   "./js/map.js",
   "./js/riviera.js",

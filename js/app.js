@@ -1,3 +1,4 @@
+import { renderPass, resetPass, subscribePass } from "./pass.js";
 import { MapController } from "./map.js";
 import { mountCoast } from "./riviera.js";
 import { drawNetwork } from "./network.js";
@@ -55,6 +56,8 @@ const state = {
   lastPingAt: 0,
   pendingAction: null,
   unsubUserProfile: null,
+  unsubRewards: null,
+  rewards: { earned: 0, pending: 0, approved: 0, history: [] },
 
   tracker: {
     watchId: null,
@@ -2558,17 +2561,8 @@ submitFoundBtn.addEventListener("click", async () => {
         foundModal.classList.add("hidden");
         return;
       }
-      await fb.confirmLivePing({
-        ping: existing,
-        uid: state.user.uid,
-        historyEntry: {
-          busLabel,
-          stopName: state.foundStop.name,
-          status: "Confirmed (+2 pts)",
-          createdAt: Date.now()
-        }
-      });
-      showToast("Alert confirmed live · +2 pts");
+      await fb.confirmLivePing({ ping: existing, uid: state.user.uid });
+      showToast("Confirmation sent · 2 pts in review");
     } else {
       await fb.createLivePing({
         uid: state.user.uid,
@@ -2577,21 +2571,17 @@ submitFoundBtn.addEventListener("click", async () => {
         stopName: state.foundStop.name,
         lat: state.foundStop.lat,
         lng: state.foundStop.lng,
-        ttlMs: PING_TTL_MS,
-        historyEntry: {
-          busLabel,
-          stopName: state.foundStop.name,
-          status: "Pending (+10 pts)",
-          createdAt: Date.now()
-        }
+        ttlMs: PING_TTL_MS
       });
-      showToast(`Alert live on Bus ${state.foundBus}`);
+      showToast("Report sent · 10 pts in review");
     }
 
     state.lastPingAt = Date.now();
     foundModal.classList.add("hidden");
   } catch (err) {
-    showToast(err.message || "Could not send alert.");
+    showToast(err.code === "permission-denied"
+      ? "This report may be closed or on cooldown. Check your pass."
+      : "Could not send the alert. Please try again.");
   } finally {
     updateFreezeUI();
   }
@@ -2639,10 +2629,7 @@ function renderAccount() {
   const inputBus = document.getElementById("profile-usual-bus");
   const inputEmergency = document.getElementById("profile-emergency");
 
-  const pointsEl = document.getElementById("rewards-points");
-  const subtextEl = document.getElementById("rewards-subtext");
-  const reportsCountEl = document.getElementById("reports-count-text");
-  const activityEl = document.getElementById("activity-list");
+  renderRewards();
 
   updateTopAccountBadge();
 
@@ -2656,10 +2643,6 @@ function renderAccount() {
     inputStop.value = "";
     inputBus.value = "";
     inputEmergency.value = "";
-    pointsEl.textContent = "0 pts";
-    subtextEl.textContent = "0 pending · 0 confirmed";
-    reportsCountEl.textContent = "No activity yet";
-    activityEl.innerHTML = `<li class="meta-text">No activity submitted yet.</li>`;
     return;
   }
 
@@ -2676,10 +2659,21 @@ function renderAccount() {
   inputBus.value = state.user.usualBus || "";
   inputEmergency.value = state.user.emergencyContact || "";
 
-  pointsEl.textContent = `${state.user.points || 0} pts`;
-  subtextEl.textContent = `${Math.max(0, state.user.pendingPoints || 0)} pending · ${state.user.confirmedReports || 0} confirmed`;
-
-  const history = [...(state.user.history || [])].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+function renderRewards(gain = 0) {
+  const uid = state.user?.uid;
+  const rewards = state.rewards;
+  const reportsCountEl = byId("reports-count-text");
+  const activityEl = byId("activity-list");
+  const stops = state.communityStops.filter(s => uid && s.rewardVersion === 1 && s.contributors?.includes(uid));
+  const points = (state.user?.points || 0) + rewards.earned + stops.length;
+  renderPass(points, rewards.approved, rewards.pending, !!uid, gain);
+  const history = [
+    ...rewards.history,
+    ...stops.map(s => ({ busLabel: "New stop · Bus " + s.lines[0], stopName: s.name,
+      status: "Verified · +1 pt", createdAt: s.createdAt })),
+    ...(state.user?.history || [])
+  ].sort((a, b) => b.createdAt - a.createdAt);
   reportsCountEl.textContent = history.length > 0
     ? `${history.length} item${history.length === 1 ? "" : "s"}`
     : "No activity yet";
@@ -2687,7 +2681,6 @@ function renderAccount() {
   activityEl.innerHTML = history.length === 0
     ? `<li class="meta-text">No activity submitted yet.</li>`
     : history
-        .slice(0, 12)
         .map(
           (h) => `
             <li class="activity-item">
@@ -2757,6 +2750,11 @@ function connectFirebaseRealtime() {
   }
 
   fb.watchAuth((fbUser) => {
+    state.unsubRewards?.();
+    state.unsubRewards = null;
+    state.rewards = { earned: 0, pending: 0, approved: 0, history: [] };
+    state.lastPingAt = 0;
+    resetPass();
     if (state.unsubUserProfile) {
       state.unsubUserProfile();
       state.unsubUserProfile = null;
@@ -2782,9 +2780,23 @@ function connectFirebaseRealtime() {
       history: []
     };
     renderAccount();
+    state.unsubRewards = subscribePass(fb, fbUser.uid, {
+      receipts(summary, gain) {
+        state.rewards = summary;
+        renderRewards(gain);
+      },
+      cooldown(time) {
+        state.lastPingAt = Math.max(state.lastPingAt, time);
+        if (!foundModal.classList.contains("hidden")) updateFreezeUI();
+      },
+      reviewed(line, status) {
+        showToast(status === "approved" ? `Bus ${line} verified · Points awarded` : `Bus ${line} declined · No points`);
+      }
+    });
     runPendingAuthAction();
 
     state.unsubUserProfile = fb.watchUserProfile(fbUser.uid, (profile) => {
+      if (state.user?.uid !== fbUser.uid) return;
       state.user = profile;
       state.lastPingAt = Math.max(state.lastPingAt, profile.lastPingAt || 0);
       renderAccount();
@@ -2812,6 +2824,7 @@ function connectFirebaseRealtime() {
   // Real-time verified 3-rider community stops
   fb.watchCommunityStops((stops) => {
     state.communityStops = stops;
+    renderRewards();
     rebuildStopIndexes();
     mapCtrl.renderBaseStops(state.stopsList);
   });

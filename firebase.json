@@ -7,15 +7,23 @@
       "**/.*",
       "**/node_modules/**",
       "scripts/**",
-      "*.md"
+      "*.md",
+      "firestore.rules",
+      "tests/**"
     ],
     "headers": [
       {
         "source": "/sw.js",
         "headers": [
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
         ]
       }
     ]
+  },
+  "firestore": {
+    "rules": "firestore.rules"
   }
 }

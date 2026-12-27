@@ -84,6 +84,8 @@ The official Riviera Trasporti feed calls Piazza Dante *Largo Nannollo Piana*, d
 
 ## The Product
 
+**Riviera pass** awards points after admin review. Open Account to see your pass, activity and progress through five ranks. [Set up the review queue and Firestore permissions](REWARDS.md) before deploying the rewards feature.
+
 <table>
   <tr>
     <td width="50%" valign="top">

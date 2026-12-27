@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function self(uid) { return signedIn() && request.auth.uid == uid; }
+    function admin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/rewardAdmins/$(request.auth.uid)).data.enabled == true;
+    }
+    function changes(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function addsSelf(before, after) {
+      return !(request.auth.uid in before) && after == before.concat([request.auth.uid]);
+    }
+
+    // Only the project owner using the console or Admin SDK provisions admins.
+    match /rewardAdmins/{uid} {
+      allow get: if self(uid);
+    }
+    match /users/{uid} {
+      allow get: if self(uid);
+      allow create: if self(uid) && request.resource.data.uid == uid
+        && request.resource.data.points == 0 && request.resource.data.pendingPoints == 0
+        && request.resource.data.confirmedReports == 0 && request.resource.data.lastPingAt == 0
+        && request.resource.data.history == [];
+      allow update: if self(uid) && changes(['name','homeStop','usualBus','emergencyContact','history'])
+        && request.resource.data.history is list;
+    }
+
+    // A single server-timed lock covers both reports and confirmations.
+    match /alertLocks/{uid} {
+      allow get: if self(uid);
+      allow create, update: if self(uid) && request.resource.data.keys().hasOnly(['at','reportId'])
+        && request.resource.data.at == request.time && request.resource.data.reportId is string
+        && (resource == null || request.time >= resource.data.at + duration.value(15, 'm'));
+    }
+    function lockedFor(id) {
+      let lock = getAfter(/databases/$(database)/documents/alertLocks/$(request.auth.uid)).data;
+      return lock.at == request.time && lock.reportId == id;
+    }
+    function validPing(id, p) {
+      let review = getAfter(/databases/$(database)/documents/reportReviews/$(id)).data;
+      return p.keys().hasOnly(['busLine','busLabel','stopName','lat','lng','reporterUid',
+                               'confirmedBy','confirmedCount','createdAt','expiresAt'])
+        && p.reporterUid == request.auth.uid && p.confirmedBy == [request.auth.uid]
+        && p.confirmedCount == 1 && p.busLabel is string && p.busLabel.size() <= 300
+        && p.stopName is string && p.stopName.size() <= 200
+        && p.busLine is string && p.busLine.size() <= 20
+        && p.lat is number && p.lat >= -90 && p.lat <= 90
+        && p.lng is number && p.lng >= -180 && p.lng <= 180
+        && p.createdAt is int && p.expiresAt == p.createdAt + 1800000
+        && p.createdAt <= request.time.toMillis() + 60000
+        && p.createdAt >= request.time.toMillis() - 60000
+        && review.submittedAt == request.time && review.members == p.confirmedBy
+        && review.busLine == p.busLine && review.stopName == p.stopName;
+    }
+    function confirmPing(id, p) {
+      let review = getAfter(/databases/$(database)/documents/reportReviews/$(id)).data;
+      return changes(['confirmedCount','confirmedBy']) && request.time.toMillis() < resource.data.expiresAt
+        && addsSelf(resource.data.confirmedBy, p.confirmedBy)
+        && p.confirmedCount == p.confirmedBy.size()
+        && review.status == 'pending' && review.members == p.confirmedBy;
+    }
+    match /pings/{id} {
+      allow read: if true;
+      allow create: if signedIn() && lockedFor(id) && validPing(id, request.resource.data);
+      allow update: if signedIn() && lockedFor(id) && confirmPing(id, request.resource.data);
+      allow delete: if admin()
+        && getAfter(/databases/$(database)/documents/reportReviews/$(id)).data.status == 'rejected';
+    }
+
+    // The durable receipt and the public alert share an ID. The first member
+    // is always the reporter. Later members are unique corroborating riders.
+    function newReview(id, r) {
+      let ping = getAfter(/databases/$(database)/documents/pings/$(id)).data;
+      return r.keys().hasOnly(['busLine','stopName','members','status','submittedAt'])
+        && !exists(/databases/$(database)/documents/pings/$(id))
+        && r.status == 'pending' && r.submittedAt == request.time
+        && r.members == [request.auth.uid] && ping.confirmedBy == r.members
+        && r.busLine == ping.busLine && r.stopName == ping.stopName;
+    }
+    function canReview() {
+      return admin() && resource.data.status == 'pending' && !(request.auth.uid in resource.data.members);
+    }
+    function decision(id, r) {
+      let log = getAfter(/databases/$(database)/documents/reviewAudit/$(id)).data;
+      return canReview() && changes(['status','reviewedAt'])
+        && r.status in ['approved','rejected'] && r.reviewedAt == request.time
+        && log.status == r.status && log.reviewer == request.auth.uid && log.reviewedAt == request.time
+        && (r.status == 'approved' || !existsAfter(/databases/$(database)/documents/pings/$(id)));
+    }
+    match /reportReviews/{id} {
+      allow read: if signedIn() && (request.auth.uid in resource.data.members || admin());
+      allow create: if signedIn() && lockedFor(id) && newReview(id, request.resource.data);
+      allow update: if signedIn() && resource.data.status == 'pending' && (
+        (changes(['members']) && addsSelf(resource.data.members, request.resource.data.members)
+          && lockedFor(id)
+          && request.resource.data.members == getAfter(/databases/$(database)/documents/pings/$(id)).data.confirmedBy)
+        || decision(id, request.resource.data));
+    }
+    match /reviewAudit/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.keys().hasOnly(['reviewer','status','reviewedAt'])
+        && request.resource.data.reviewer == request.auth.uid && request.resource.data.reviewedAt == request.time
+        && request.resource.data.status in ['approved','rejected']
+        && get(/databases/$(database)/documents/reportReviews/$(id)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/reportReviews/$(id)).data.status == request.resource.data.status;
+    }
+
+    match /community_posts/{id} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() <= 220
+        && request.resource.data.upvotedBy == [request.auth.uid] && request.resource.data.upvotes == 1;
+      allow update: if signedIn() && changes(['upvotedBy','upvotes'])
+        && request.resource.data.upvotes == request.resource.data.upvotedBy.size()
+        && (addsSelf(resource.data.upvotedBy, request.resource.data.upvotedBy)
+          || request.resource.data.upvotedBy == resource.data.upvotedBy.removeAll([request.auth.uid]));
+    }
+    match /stop_candidates/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.voters == [request.auth.uid]
+        && request.resource.data.promoted == false;
+      allow update: if signedIn() && !resource.data.promoted
+        && changes(['voters','promoted','suggestedName'])
+        && addsSelf(resource.data.voters, request.resource.data.voters)
+        && request.resource.data.promoted == (request.resource.data.voters.size() == 3)
+        && (!request.resource.data.promoted || existsAfter(/databases/$(database)/documents/community_stops/$(id)));
+    }
+    function promotedStop(id, s) {
+      let candidate = getAfter(/databases/$(database)/documents/stop_candidates/$(id)).data;
+      return !get(/databases/$(database)/documents/stop_candidates/$(id)).data.promoted
+        && candidate.promoted && candidate.voters.size() == 3
+        && s.contributors == candidate.voters && s.lines == [candidate.busLine]
+        && s.lat == candidate.lat && s.lng == candidate.lng && s.name == candidate.suggestedName
+        && s.rewardVersion == 1 && !('id' in s);
+    }
+    match /community_stops/{id} {
+      allow read: if true;
+      allow create: if signedIn() && promotedStop(id, request.resource.data);
+    }
+  }
+}

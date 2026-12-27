@@ -1,3 +1,4 @@
+import { decideReport } from "./rewards.mjs";
 import { firebaseConfig } from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
@@ -26,7 +27,10 @@ import {
   arrayUnion,
   arrayRemove,
   increment,
-  getDocs
+  getDocs,
+  writeBatch,
+  runTransaction,
+  serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 
@@ -121,7 +125,7 @@ export async function ensureUserProfile(fbUser, overrideName = "") {
 export function watchUserProfile(uid, callback) {
   if (!isFirebaseConfigured || !uid) return () => {};
   return onSnapshot(doc(db, "users", uid), (snap) => {
-    if (snap.exists()) callback({ uid, ...snap.data() });
+    if (snap.exists()) callback({ ...snap.data(), uid });
   });
 }
 
@@ -148,7 +152,7 @@ export function watchActivePings(ttlMs, callback) {
     (snap) => {
       const now = Date.now();
       const items = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
+        .map((d) => ({ ...d.data(), id: d.id }))
         .filter((p) => (p.expiresAt || (p.createdAt + ttlMs)) > now);
       callback(items);
     },
@@ -156,58 +160,72 @@ export function watchActivePings(ttlMs, callback) {
   );
 }
 
-export async function createLivePing({ uid, busLine, busLabel, stopName, lat, lng, historyEntry, ttlMs = 30 * 60 * 1000 }) {
-  assertReady();
-  const now = Date.now();
-  await addDoc(collection(db, "pings"), {
-    busLine,
-    busLabel,
-    stopName,
-    lat,
-    lng,
-    reporterUid: uid,
-    confirmedBy: [uid],
-    confirmedCount: 1,
-    createdAt: now,
-    expiresAt: now + ttlMs
-  });
-
-  await updateDoc(doc(db, "users", uid), {
-    pendingPoints: increment(10),
-    lastPingAt: now,
-    history: arrayUnion(historyEntry)
-  });
+function reviewRefs(id) {
+  return {
+    review: doc(db, "reportReviews", id),
+    ping: doc(db, "pings", id),
+    audit: doc(db, "reviewAudit", id)
+  };
 }
 
-export async function confirmLivePing({ ping, uid, historyEntry }) {
+function addCooldown(batch, uid, id) {
+  batch.set(doc(db, "alertLocks", uid), { reportId: id, at: serverTimestamp() });
+}
+
+export async function createLivePing({ uid, busLine, busLabel, stopName, lat, lng, ttlMs }) {
   assertReady();
   const now = Date.now();
-
-  await updateDoc(doc(db, "pings", ping.id), {
-    confirmedCount: increment(1),
-    confirmedBy: arrayUnion(uid)
+  const ping = doc(collection(db, "pings"));
+  const batch = writeBatch(db);
+  batch.set(ping, {
+    busLine, busLabel, stopName, lat, lng, reporterUid: uid,
+    confirmedBy: [uid], confirmedCount: 1, createdAt: now, expiresAt: now + ttlMs
   });
-
-  // Confirmer earns +2 pts immediately
-  await updateDoc(doc(db, "users", uid), {
-    points: increment(2),
-    confirmedReports: increment(1),
-    lastPingAt: now,
-    history: arrayUnion(historyEntry)
+  batch.set(reviewRefs(ping.id).review, {
+    busLine, stopName, members: [uid], status: "pending", submittedAt: serverTimestamp()
   });
+  addCooldown(batch, uid, ping.id);
+  await batch.commit();
+}
 
-  // First confirmation unlocks the original reporter's +10 pending pts
-  if (ping.confirmedCount === 1 && ping.reporterUid && ping.reporterUid !== uid) {
-    try {
-      await updateDoc(doc(db, "users", ping.reporterUid), {
-        points: increment(10),
-        pendingPoints: increment(-10),
-        confirmedReports: increment(1)
-      });
-    } catch (err) {
-      console.warn("Could not credit original reporter:", err);
-    }
-  }
+export async function confirmLivePing({ ping, uid }) {
+  assertReady();
+  const refs = reviewRefs(ping.id);
+  const batch = writeBatch(db);
+  batch.update(refs.ping, { confirmedCount: increment(1), confirmedBy: arrayUnion(uid) });
+  batch.update(refs.review, { members: arrayUnion(uid) });
+  addCooldown(batch, uid, ping.id);
+  await batch.commit();
+}
+
+export function watchRewards(uid, { onRecords, onLock, onQueue, onError }) {
+  assertReady();
+  const reviews = collection(db, "reportReviews");
+  const mine = query(reviews, where("members", "array-contains", uid));
+  const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  let stopQueue;
+  const stops = [
+    onSnapshot(mine, snap => onRecords(rows(snap)), onError),
+    onSnapshot(doc(db, "alertLocks", uid), snap => onLock(snap.data()?.at?.toMillis() || 0), onError),
+    onSnapshot(doc(db, "rewardAdmins", uid), snap => {
+      stopQueue?.();
+      onQueue(null);
+      if (snap.data()?.enabled !== true) return;
+      stopQueue = onSnapshot(query(reviews, where("status", "==", "pending")),
+        pending => onQueue(rows(pending)), onError);
+    }, onError)
+  ];
+  return () => {
+    stops.forEach(stop => stop());
+    stopQueue?.();
+  };
+}
+
+export async function reviewReport(id, status) {
+  assertReady();
+  const reviewer = auth.currentUser?.uid;
+  if (!reviewer) throw new Error("Sign in to review reports.");
+  return runTransaction(db, tx => decideReport(tx, reviewRefs(id), reviewer, status, serverTimestamp()));
 }
 
 // ==================== COMMUNITY POSTS ====================
@@ -220,7 +238,7 @@ export function watchCommunityPosts(callback) {
   return onSnapshot(
     q,
     (snap) => {
-      callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      callback(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
     },
     (err) => console.error("Community listener error:", err)
   );
@@ -321,41 +339,23 @@ export async function voteForUnmappedStop({
   const finalName = suggestedName || matchDoc.suggestedName || `Stop (${busLine})`;
 
   if (updatedVoters.length >= requiredVotes) {
-    // Promote candidate to live verified stop
-    await updateDoc(doc(db, "stop_candidates", matchDoc.id), {
-      voters: updatedVoters,
-      suggestedName: finalName,
-      promoted: true
+    // A verified stop is itself the receipt for each contributor's +1.
+    // Using the candidate ID prevents duplicate credits from concurrent votes.
+    const batch = writeBatch(db);
+    batch.update(doc(db, "stop_candidates", matchDoc.id), {
+      voters: updatedVoters, suggestedName: finalName, promoted: true
     });
-
-    await addDoc(collection(db, "community_stops"), {
+    batch.set(doc(db, "community_stops", matchDoc.id), {
       name: finalName,
       lat: matchDoc.lat,
       lng: matchDoc.lng,
       lines: [busLine],
       contributors: updatedVoters,
       community: true,
+      rewardVersion: 1,
       createdAt: Date.now()
     });
-
-    // Credit +1 pt to all 3 unique contributors
-    await Promise.all(
-      updatedVoters.map((voterUid) =>
-        updateDoc(doc(db, "users", voterUid), {
-          points: increment(1),
-          ...(voterUid === uid
-            ? {
-                history: arrayUnion({
-                  busLabel: `New Stop · Bus ${busLine}`,
-                  stopName: finalName,
-                  status: "Verified (+1 pt)",
-                  createdAt: Date.now()
-                })
-              }
-            : {})
-        }).catch(() => {})
-      )
-    );
+    await batch.commit();
 
     return { status: "promoted", name: finalName, count: updatedVoters.length };
   }

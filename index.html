@@ -16,6 +16,7 @@
   <meta name="apple-mobile-web-app-title" content="SusNpc" />
 
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/pass.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" media="print" onload="this.media='all'" />
 </head>
 <body>
@@ -260,6 +261,51 @@
           <button id="account-auth-btn" class="pill-btn" type="button">Sign in</button>
         </div>
 
+        <section class="rider-pass" aria-label="Riviera pass">
+          <div class="pass-head">
+            <div>
+              <p class="pass-label">SusNpc / Riviera pass</p>
+              <h2 id="pass-rank">Rider</h2>
+            </div>
+            <div class="pass-score"><strong id="rewards-points">0</strong><span>pts</span></div>
+          </div>
+          <div class="pass-road" aria-hidden="true">
+            <div id="pass-distance"></div>
+            <svg id="pass-bus" viewBox="0 0 42 21" shape-rendering="crispEdges">
+              <path fill="#14243b" d="M1 3h2V1h9V0h13v1h12v2h2v4h2v10H1z"/>
+              <path fill="#fff9dc" d="M3 3h34v3h1v3h1v6H3z"/>
+              <path fill="#f45131" d="M3 10h36v5H3z"/>
+              <path fill="#14243b" d="M4 4h32v5H4zM25 4h6v11h-6zM5 15h7v5H5zm23 0h7v5h-7z"/>
+              <path fill="#78c5e0" d="M5 5h5v3H5zm7 0h5v3h-5zm7 0h5v3h-5zm8 0h2v8h-2zm5 0h4v3h-4z"/>
+              <path fill="#fff7d6" d="M7 16h3v2H7zm23 0h3v2h-3zM4 12h20v1H4zm32-1h3v2h-3z"/>
+            </svg>
+          </div>
+          <div class="pass-meta">
+            <p id="pass-next">10 pts to Regular</p>
+            <span id="pass-level">01 / 05</span>
+          </div>
+          <div class="pass-stub">
+            <p id="rewards-subtext" aria-live="polite">Sign in to earn points</p>
+            <span class="ticket-code" aria-hidden="true"></span>
+          </div>
+        </section>
+        <p id="reward-error" class="comm-error hidden" role="status"></p>
+        <details class="reward-guide">
+          <summary>How to earn points</summary>
+          <p>Report a sighting for 10 points or confirm another rider’s report for 2. A separate admin must verify the report before anyone earns points. Declined reports earn zero.</p>
+          <p>Each verified new bus stop also earns its three contributors 1 point each. Points unlock ranks and have no cash value.</p>
+          <ol id="pass-ranks"></ol>
+        </details>
+
+        <section id="review-panel" class="hidden" aria-label="Admin review">
+          <div class="section-head">
+            <h2>Review queue</h2>
+            <span class="points-pill" id="review-count"></span>
+          </div>
+          <p class="meta-text">Check the line, stop and local time against independent information. Only approve a sighting you can verify.</p>
+          <div id="review-list"></div>
+        </section>
+
         <div class="col-divider"></div>
 
         <details class="col-accordion" id="profile-accordion">
@@ -294,17 +340,7 @@
 
         <div class="col-divider"></div>
 
-        <div class="col-row">
-          <div>
-            <p class="row-title">Community points</p>
-            <p id="rewards-subtext" class="meta-text">0 pending · 0 confirmed</p>
-          </div>
-          <span id="rewards-points" class="points-pill">0 pts</span>
-        </div>
-
-        <div class="col-divider"></div>
-
-        <details class="col-accordion">
+        <details class="col-accordion" id="activity-panel">
           <summary class="col-row summary-row">
             <div>
               <p class="row-title">My activity &amp; contributions</p>
@@ -400,6 +436,7 @@
         <div id="found-bus-list" class="found-bus-list"></div>
       </div>
 
+      <p class="report-reward">Earn 10 pts for a new report or 2 pts for a confirmation after admin approval.</p>
       <button id="submit-found-btn" class="btn btn-danger squircle-sm" type="button" disabled>
         Confirm Alert
       </button>
@@ -434,6 +471,11 @@
     </div>
   </div>
 
+  <div id="reward-toast" class="hidden" role="status" aria-live="polite">
+    <span class="stamp" aria-hidden="true">★</span>
+    <div><strong id="reward-title"></strong><p id="reward-message"></p></div>
+    <button id="dismiss-reward" aria-label="Dismiss reward">&times;</button>
+  </div>
   <div id="toast" class="toast squircle-sm hidden" role="status"></div>
 
   <script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
