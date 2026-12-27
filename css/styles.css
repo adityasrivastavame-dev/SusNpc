@@ -415,3 +415,24 @@ body { min-height:100vh; min-height:100dvh; }
   .nav-item,.dock-found-btn { gap:1px; }
   .nav-item svg,.dock-found-btn svg { width:18px;height:18px; }
 }
+
+/* Mobile dock is a real grid child, never a fixed element. */
+#desktop-nav-slot { height:100%; min-width:0; }
+@media (max-width:759px), (max-width:1100px) and (max-height:500px) and (pointer:coarse) {
+  #desktop-nav-slot { display:none; }
+  .app-shell { position:relative; height:var(--app-height,100dvh); }
+  .app-shell > .bottom-nav { position:relative; inset:auto; grid-row:3; grid-column:1; height:100%; width:100%; z-index:20; align-self:stretch; }
+  .shared-map-stage,.view-maps-overlay { position:absolute; top:var(--bar); bottom:var(--dock); height:auto; }
+  .modal-backdrop { height:var(--app-height,100dvh); }
+  .coast { height:clamp(125px, min(43vw, 23vh), 220px); }
+  .hero-inner { margin-top:14px; }
+  .planner h1 { font-size:clamp(32px,8.5vw,44px); }
+  .fields { margin-top:10px; }
+  .board { gap:16px; padding-top:14px; }
+  .route-card { padding:12px 0; }
+  .nav-item,.dock-found-btn { font-size:clamp(10px,2.7vw,12px); }
+  .topbar-right { gap:clamp(8px,3vw,15px); }
+}
+@media (max-height:500px) and (max-width:1100px) and (pointer:coarse) {
+  .coast { height:110px; }
+}
