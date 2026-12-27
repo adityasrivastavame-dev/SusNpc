@@ -133,14 +133,18 @@ No bundler, no React runtime, no UI kit bloat. The browser loads native modules 
 `js/firebase-config.js` is gitignored and generated at deploy time by `scripts/generate_config.js`.
 
 ```bash
-git clone [https://github.com/adityasrivastavame-dev/susnpc.git](https://github.com/adityasrivastavame-dev/susnpc.git)
+git clone https://github.com/adityasrivastavame-dev/SusNpc.git susnpc
 cd susnpc
 cp js/firebase-config.example.js js/firebase-config.js
 # Add your Firebase Web App credentials to js/firebase-config.js
 python3 -m http.server 5500
 ```
 
-For Vercel deployments, add these under **Project Settings → Environment Variables**:
+To try the planner without an account, skip the config copy and start the HTTP server. The timetable uses Europe/Rome time. Run its regression tests with `node --test tests/*.mjs`.
+
+Vercel preview branches can also run without Firebase. With incomplete preview settings, sign-in and live reports stay disabled. Production builds still require the Firebase settings below. Measurement ID is optional.
+
+Configure Vercel under **Project Settings → Environment Variables**.
 `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_APP_ID`, and `FIREBASE_MEASUREMENT_ID`.
 
 </details>
