@@ -7,3 +7,4 @@ js/firebase-config.js
 .env.*
 .firebaserc
 .vercel
+tests/firestore/*-debug.log

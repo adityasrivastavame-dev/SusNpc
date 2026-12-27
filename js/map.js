@@ -4,7 +4,7 @@ const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 export class MapController {
   constructor(containerId) {
     this.containerId = containerId;
-    this.mode = "home";
+    this.mode = "full";
     this.map = null;
     this.canvasRenderer = null;
     this.stopsLayer = null;
@@ -29,7 +29,7 @@ export class MapController {
       preferCanvas: true,
       renderer: this.canvasRenderer,
       zoomControl: false,
-      attributionControl: false,
+      attributionControl: true,
       scrollWheelZoom: true,
       doubleClickZoom: true,
       dragging: true,
@@ -40,6 +40,7 @@ export class MapController {
     }).setView(IMPERIA_CENTER, 14);
 
     L.tileLayer(OSM_TILES, {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 19,
       updateWhenIdle: true,
       updateWhenZooming: false,
@@ -60,57 +61,19 @@ export class MapController {
     if (this.map) this.map.invalidateSize({ animate: false });
   }
 
-  setMode(newMode) {
-    if (!this.map) return;
-    const prevMode = this.mode;
-    this.mode = newMode;
-
-    if (newMode === "home") {
-      this.stopsLayer.clearLayers();
-    } else {
-      setTimeout(() => this.drawVisibleStops(), 260);
-    }
-
-    if (prevMode === newMode) return;
-
-    // Synchronize camera glide with the 480ms Home sheet drag
-    if (this.lastRouteBounds) {
-      this.fitSmartBounds(this.lastRouteBounds, true, 0.48);
-    } else if (this.userLatLng) {
-      this.centerOnLatLng(this.userLatLng[0], this.userLatLng[1], 0.48);
-    } else {
-      const shiftY = Math.round((window.innerHeight || 800) * 0.24);
-      this.map.panBy([0, newMode === "full" ? -shiftY : shiftY], {
-        animate: true,
-        duration: 0.48,
-        easeLinearity: 0.22
-      });
-    }
-  }
-
   centerOnLatLng(lat, lng, duration = 0.42) {
     if (!this.map) return;
-    const zoom = Math.max(this.map.getZoom(), 15);
-    if (this.mode === "home") {
-      const target = this.map.project([lat, lng], zoom);
-      const shifted = this.map.unproject(
-        target.add([0, Math.round((window.innerHeight || 800) * 0.26)]),
-        zoom
-      );
-      this.map.setView(shifted, zoom, { animate: true, duration, easeLinearity: 0.22 });
-    } else {
-      this.map.setView([lat, lng], zoom, { animate: true, duration, easeLinearity: 0.22 });
-    }
+    this.map.setView([lat, lng], Math.max(this.map.getZoom(), 15), { animate: true, duration });
   }
 
   fitSmartBounds(bounds, animate = true, duration = 0.44) {
     if (!this.map || !bounds) return;
-    const vh = window.innerHeight || 800;
-    const isHome = this.mode === "home";
+    const mobile = window.innerWidth < 760;
+    const height = this.map.getSize().y;
     this.map.fitBounds(bounds, {
-      paddingTopLeft: isHome ? [24, 64] : [40, 114],
-      paddingBottomRight: isHome ? [24, Math.round(vh * 0.58)] : [40, 232],
-      animate,
+      paddingTopLeft: [mobile ? 22 : 442, 86],
+      paddingBottomRight: [24, mobile ? Math.round(height * .49) : 34],
+      animate: animate && !matchMedia("(prefers-reduced-motion: reduce)").matches,
       duration,
       easeLinearity: 0.22
     });
@@ -168,7 +131,7 @@ export class MapController {
         fillOpacity: 0.92
       })
         .bindPopup(
-          `<strong>${stop.name}</strong>${isCommunity ? " <em>(Verified)</em>" : ""}<br>Buses: ${stop.lines.join(", ")}`
+          `<strong>${this._escapeNavText(stop.name)}</strong>${isCommunity ? " <em>(Verified)</em>" : ""}<br>Buses: ${this._escapeNavText(stop.lines.join(", "))}`
         )
         .addTo(this.stopsLayer);
 
@@ -186,7 +149,8 @@ export class MapController {
       return;
     }
 
-    const { animate = true, walkFrom = null, shapeCoords = null } = options;
+    const { walkFrom = null, shapeCoords = null } = options;
+    const animate = options.animate !== false && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const isDark = this.darkQuery.matches;
     const stopLatLngs = orderedStops.map((s) => [s.lat, s.lng]);
     const latLngs = Array.isArray(shapeCoords) && shapeCoords.length >= 2 ? shapeCoords : stopLatLngs;
@@ -240,7 +204,7 @@ export class MapController {
             : (isDark ? "#1d1d1f" : "#ffffff"),
         fillOpacity: 1
       })
-        .bindPopup(`<strong>${stop.name}</strong>${isDanger ? "<br>Active alert reported here" : ""}`)
+        .bindPopup(`<strong>${this._escapeNavText(stop.name)}</strong>${isDanger ? "<br>Active alert reported here" : ""}`)
         .addTo(this.routeLayer);
     });
 
@@ -322,7 +286,7 @@ export class MapController {
         fillOpacity: 1
       })
         .bindPopup(
-          `<strong>${ping.busLabel || ping.busLine}</strong><br>${ping.stopName}<br>${label} · ${minsAgo}m ago · expires in ${minsLeft}m`
+          `<strong>${this._escapeNavText(ping.busLabel || ping.busLine)}</strong><br>${this._escapeNavText(ping.stopName)}<br>${label} · ${minsAgo}m ago · expires in ${minsLeft}m`
         )
         .addTo(this.pingsLayer);
     });

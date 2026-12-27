@@ -1,11 +1,23 @@
-const CACHE_NAME = "susnpc-v14";
+const CACHE_NAME = "susnpc-v17";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./css/styles.css",
+  "./css/pass.css",
+  "./js/rewards.mjs",
+  "./js/pass.js",
   "./js/app.js",
   "./js/map.js",
+  "./js/riviera.js",
+  "./js/network.js",
+  "./js/timetable.mjs",
+  "./assets/fonts/400Regular.woff",
+  "./assets/fonts/700Bold.woff",
+  "./assets/icons/wordmark.png",
+  "./data/imperia-buses.json",
+  "./data/imperia-timings.json",
+  "./data/imperia-shapes.json?v=4",
   "./js/firebase.js",
   "./assets/icons/favicon.png"
 ];
@@ -19,7 +31,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith("susnpc-") && k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -56,6 +68,6 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((r) => r || caches.match("./index.html")))
+      .catch(() => caches.match(req).then((r) => r || (req.mode === "navigate" ? caches.match("./index.html") : Response.error())))
   );
 });
